@@ -1,18 +1,19 @@
 import { useState } from 'react';
 import { CreditCard, CheckCircle2, Upload, MessageCircle, Copy, Check } from 'lucide-react';
-import { INSTITUTE_INFO, COURSES } from '../data/instituteData';
+import { INSTITUTE_INFO } from '../data/instituteData';
+import { adminStore } from '../services/adminStore';
 
 interface FeesPaymentSectionProps {
   onOpenApplyModal: () => void;
 }
 
-export default function FeesPaymentSection({ onOpenApplyModal }: FeesPaymentSectionProps) {
+export default function FeesPaymentSection({}: FeesPaymentSectionProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [proofSubmitted, setProofSubmitted] = useState(false);
   const [proofData, setProofData] = useState({
     studentName: '',
     phone: '',
-    selectedCourse: COURSES[0].title,
+    selectedCourse: adminStore.getCourses()[0]?.title || 'Agentic AI & Automation',
     paymentMethod: 'JazzCash',
     tid: '',
     fileName: ''
@@ -138,28 +139,28 @@ export default function FeesPaymentSection({ onOpenApplyModal }: FeesPaymentSect
               </div>
             </div>
 
-            {/* Bank Transfer (Meezan Bank) */}
+            {/* Bank Transfer (UBL Bank) */}
             <div className="p-5 rounded-2xl bg-[#07152b] border border-blue-500/30 hover:border-blue-500/60 transition-colors shadow-lg">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
                   <div className="px-2.5 py-1 rounded-md bg-blue-600 text-white font-black text-xs font-mono">
-                    Meezan Bank
+                    {INSTITUTE_INFO.paymentDetails.bankTransfer.bankName}
                   </div>
                   <span className="text-xs font-semibold text-slate-300">Direct Bank Transfer / Raast</span>
                 </div>
                 <button
-                  onClick={() => handleCopy(INSTITUTE_INFO.paymentDetails.bankTransfer.iban, 'iban')}
+                  onClick={() => handleCopy(INSTITUTE_INFO.paymentDetails.bankTransfer.accountNumber, 'bank')}
                   className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
                 >
-                  {copiedField === 'iban' ? (
+                  {copiedField === 'bank' ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="text-emerald-400">Copied IBAN!</span>
+                      <span className="text-emerald-400">Copied!</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Copy IBAN</span>
+                      <span>Copy Number</span>
                     </>
                   )}
                 </button>
@@ -175,17 +176,19 @@ export default function FeesPaymentSection({ onOpenApplyModal }: FeesPaymentSect
                   </div>
                   <div>
                     <span className="text-slate-400 block">Account Number</span>
-                    <span className="font-mono font-bold text-slate-200">
+                    <span className="font-mono font-bold text-amber-300 text-sm">
                       {INSTITUTE_INFO.paymentDetails.bankTransfer.accountNumber}
                     </span>
                   </div>
                 </div>
-                <div>
-                  <span className="text-slate-400 block">IBAN Number</span>
-                  <span className="font-mono font-bold text-amber-300">
-                    {INSTITUTE_INFO.paymentDetails.bankTransfer.iban}
-                  </span>
-                </div>
+                {INSTITUTE_INFO.paymentDetails.bankTransfer.iban && (
+                  <div>
+                    <span className="text-slate-400 block">IBAN Number</span>
+                    <span className="font-mono font-bold text-amber-300">
+                      {INSTITUTE_INFO.paymentDetails.bankTransfer.iban}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -237,7 +240,7 @@ export default function FeesPaymentSection({ onOpenApplyModal }: FeesPaymentSect
                       >
                         <option value="JazzCash">JazzCash</option>
                         <option value="EasyPaisa">EasyPaisa</option>
-                        <option value="Meezan Bank">Meezan Bank</option>
+                        <option value="UBL Bank">UBL Bank</option>
                       </select>
                     </div>
 

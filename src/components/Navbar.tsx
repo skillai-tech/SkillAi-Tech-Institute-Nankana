@@ -1,39 +1,46 @@
 import { useState, useEffect } from 'react';
-import { Search, Menu, X, ChevronDown, Sparkles, UserCheck, ShieldCheck } from 'lucide-react';
-import { COURSES } from '../data/instituteData';
+import { Search, Menu, X, ChevronDown, Sparkles, UserCheck } from 'lucide-react';
+import { adminStore } from '../services/adminStore';
+import { Course } from '../types';
+import { SkillAILogo } from './SkillAILogo';
 
 interface NavbarProps {
   onOpenApplyModal: () => void;
   onOpenSearchModal: () => void;
   onOpenStudentPortal: () => void;
-  onOpenAdminDashboard?: () => void;
   onSelectCourse: (courseId: string) => void;
 }
 
 export default function Navbar({
   onOpenApplyModal,
   onOpenSearchModal,
-  onOpenStudentPortal,
-  onOpenAdminDashboard,
-  onSelectCourse
+  onOpenStudentPortal
 }: NavbarProps) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [coursesDropdownOpen, setCoursesDropdownOpen] = useState(false);
+  const [courses, setCourses] = useState<Course[]>(() => adminStore.getCourses());
 
   useEffect(() => {
     const handleScroll = () => {
       setIsScrolled(window.scrollY > 20);
     };
+    const syncCourses = () => setCourses(adminStore.getCourses());
     window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
+    window.addEventListener('skillai_data_updated', syncCourses);
+    window.addEventListener('storage', syncCourses);
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('skillai_data_updated', syncCourses);
+      window.removeEventListener('storage', syncCourses);
+    };
   }, []);
 
   const courseCategories = [
-    { label: 'AI & Automation', count: '5 Courses' },
-    { label: 'Development', count: '3 Courses' },
-    { label: 'Data & Analytics', count: '2 Courses' },
-    { label: 'Digital Skills', count: '3 Courses' }
+    { label: 'AI & Automation', count: `${courses.filter(c => c.category === 'ai').length} Courses` },
+    { label: 'Development', count: `${courses.filter(c => c.category === 'development').length} Courses` },
+    { label: 'Data & Analytics', count: `${courses.filter(c => c.category === 'data').length} Courses` },
+    { label: 'Digital Skills', count: `${courses.filter(c => c.category === 'digital').length} Courses` }
   ];
 
   return (
@@ -46,31 +53,15 @@ export default function Navbar({
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between">
-          {/* Logo matching reference image */}
-          <a href="#home" className="flex items-center gap-3 group focus:outline-none shrink-0">
-            <div className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-gradient-to-tr from-cyan-600 via-blue-600 to-indigo-500 p-[2px] shadow-[0_0_20px_rgba(6,182,212,0.4)] group-hover:shadow-[0_0_28px_rgba(6,182,212,0.6)] transition-all">
-              <div className="w-full h-full bg-[#030914] rounded-[10px] flex items-center justify-center overflow-hidden">
-                <span className="font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-sky-300 to-blue-500 text-xl font-display">
-                  S
-                </span>
-                <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 bg-cyan-400 rounded-full blur-[2px] animate-pulse"></span>
-              </div>
-            </div>
-            <div className="flex flex-col text-left">
-              <div className="flex items-center gap-1">
-                <span className="font-extrabold tracking-tight text-xl text-white font-display">
-                  SKILL<span className="text-cyan-400">AI</span>
-                </span>
-              </div>
-              <span className="text-[9px] uppercase tracking-[0.2em] text-cyan-300/80 font-semibold -mt-1">
-                Tech Institute Nankana
-              </span>
-            </div>
+          {/* Official Institute Logo */}
+          <a href="#home" className="group focus:outline-none shrink-0" aria-label="SkillAI Institute Home">
+            <SkillAILogo size="md" />
           </a>
 
           {/* Desktop Navigation Links */}
           <nav className="hidden xl:flex items-center gap-5 text-sm font-medium text-slate-300">
             <a href="#home" className="hover:text-cyan-400 transition-colors">Home</a>
+            <a href="#december-special" className="hover:text-amber-300 text-amber-200 transition-colors whitespace-nowrap">Dec Special</a>
             <a href="#about" className="hover:text-cyan-400 transition-colors">About</a>
 
             {/* Courses Dropdown */}
@@ -116,22 +107,16 @@ export default function Navbar({
                       onClick={() => setCoursesDropdownOpen(false)}
                       className="block text-center py-1.5 rounded-lg bg-cyan-950/60 text-cyan-300 hover:text-white text-[11px] font-semibold"
                     >
-                      View All 13+ Courses →
+                      View All {courses.length} Courses →
                     </a>
                   </div>
                 </div>
               )}
             </div>
 
-            <a href="#projects" className="hover:text-cyan-400 transition-colors">Projects</a>
-            <a href="#fees" className="hover:text-cyan-400 transition-colors">Fees</a>
-            <a href="#verify-cert" className="hover:text-cyan-400 transition-colors flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Verify</span>
-            </a>
-            <a href="#founder" className="hover:text-cyan-400 transition-colors">Founder</a>
-            <a href="#blog" className="hover:text-cyan-400 transition-colors">Blog</a>
-            <a href="#contact" className="hover:text-cyan-400 transition-colors">Contact</a>
+            <a href="#services" className="hover:text-cyan-400 transition-colors whitespace-nowrap">Services</a>
+            <a href="#blog" className="hover:text-cyan-400 transition-colors whitespace-nowrap">Blog</a>
+            <a href="#contact" className="hover:text-cyan-400 transition-colors whitespace-nowrap">Contact</a>
           </nav>
 
           {/* Action Buttons Right */}
@@ -152,18 +137,6 @@ export default function Navbar({
               <UserCheck className="w-3.5 h-3.5 text-cyan-400" />
               <span>Portal</span>
             </button>
-
-            {/* Admin Control Center Trigger */}
-            {onOpenAdminDashboard && (
-              <button
-                onClick={onOpenAdminDashboard}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-amber-950/40 hover:bg-amber-900/60 border border-amber-500/40 text-amber-300 hover:text-white text-xs font-semibold transition-all"
-                title="SkillAI Admin Control Center"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                <span>Admin</span>
-              </button>
-            )}
 
             {/* Apply Now Primary CTA */}
             <button
@@ -189,17 +162,6 @@ export default function Navbar({
               <UserCheck className="w-4 h-4" />
             </button>
 
-            {onOpenAdminDashboard && (
-              <button
-                onClick={onOpenAdminDashboard}
-                aria-label="Admin Control Center"
-                className="p-2 rounded-lg text-amber-300 border border-amber-500/30 bg-amber-950/30"
-                title="Admin Control Center"
-              >
-                <ShieldCheck className="w-4 h-4" />
-              </button>
-            )}
-
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               aria-label="Toggle navigation menu"
@@ -223,6 +185,13 @@ export default function Navbar({
               Home
             </a>
             <a
+              href="#december-special"
+              onClick={() => setMobileMenuOpen(false)}
+              className="px-3 py-2 text-sm font-semibold rounded-lg text-amber-300 hover:bg-amber-500/10"
+            >
+              December Special 2026
+            </a>
+            <a
               href="#about"
               onClick={() => setMobileMenuOpen(false)}
               className="px-3 py-2 text-sm font-medium rounded-lg text-slate-200 hover:bg-cyan-500/10 hover:text-cyan-300"
@@ -237,39 +206,11 @@ export default function Navbar({
               Courses (All Categories)
             </a>
             <a
-              href="#projects"
+              href="#services"
               onClick={() => setMobileMenuOpen(false)}
               className="px-3 py-2 text-sm font-medium rounded-lg text-slate-200 hover:bg-cyan-500/10 hover:text-cyan-300"
             >
-              Student Projects
-            </a>
-            <a
-              href="#fees"
-              onClick={() => setMobileMenuOpen(false)}
-              className="px-3 py-2 text-sm font-medium rounded-lg text-slate-200 hover:bg-cyan-500/10 hover:text-cyan-300"
-            >
-              Fees & Payment Options
-            </a>
-            <a
-              href="#verify-cert"
-              onClick={() => setMobileMenuOpen(false)}
-              className="px-3 py-2 text-sm font-medium rounded-lg text-slate-200 hover:bg-cyan-500/10 hover:text-cyan-300"
-            >
-              Verify Certificate
-            </a>
-            <a
-              href="#gallery"
-              onClick={() => setMobileMenuOpen(false)}
-              className="px-3 py-2 text-sm font-medium rounded-lg text-slate-200 hover:bg-cyan-500/10 hover:text-cyan-300"
-            >
-              Campus Gallery
-            </a>
-            <a
-              href="#founder"
-              onClick={() => setMobileMenuOpen(false)}
-              className="px-3 py-2 text-sm font-medium rounded-lg text-slate-200 hover:bg-cyan-500/10 hover:text-cyan-300"
-            >
-              Meet Founder / Instructor
+              Business & AI Services
             </a>
             <a
               href="#blog"

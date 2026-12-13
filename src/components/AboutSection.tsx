@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Target, Compass, ArrowRight, Sparkles, X, CheckCircle, Users, BookOpen, GraduationCap, Award } from 'lucide-react';
-import labClassImage from '../assets/images/skillai_lab_class_1790511742402.jpg';
+import labClassImage from '../assets/images/skillai_lab_class_real.png';
 import TiltCard from './TiltCard';
-import { INSTITUTE_STATS } from '../data/instituteData';
+import { websiteStore } from '../services/websiteStore';
+import { AboutSectionContent } from '../types';
 
 interface AboutSectionProps {
   onOpenApplyModal: () => void;
@@ -10,6 +11,21 @@ interface AboutSectionProps {
 
 export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
   const [knowMoreModal, setKnowMoreModal] = useState(false);
+  const [about, setAbout] = useState<AboutSectionContent>(() => websiteStore.getAbout());
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setAbout(websiteStore.getAbout());
+      setImgError(false);
+    };
+    window.addEventListener('skillai_data_updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('skillai_data_updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   return (
     <section id="about" className="py-20 relative bg-[#040e1f] overflow-hidden">
@@ -25,26 +41,28 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
               <div className="relative rounded-3xl overflow-hidden border border-cyan-500/25 bg-[#08152b] p-2 shadow-2xl group">
                 <div className="relative rounded-2xl overflow-hidden aspect-[4/3]">
                   <img
-                    src={labClassImage}
+                    src={!imgError && about.labImageUrl ? about.labImageUrl : labClassImage}
                     alt="SkillAI Modern Computer Lab Classroom"
+                    referrerPolicy="no-referrer"
+                    onError={() => setImgError(true)}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
                   />
                   {/* Subtle brand overlay watermark */}
                   <div className="absolute inset-0 bg-gradient-to-t from-[#030914]/90 via-transparent to-transparent" />
                   
                   {/* Overlay badge matching image */}
-                  <div className="absolute bottom-4 left-4 right-4 bg-[#030a17]/90 backdrop-blur-md p-3 rounded-xl border border-cyan-500/30 flex items-center justify-between">
+                  <div className="absolute bottom-4 left-4 right-4 bg-[#030a17]/90 backdrop-blur-md p-3 rounded-xl border border-cyan-500/30 flex items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-bold text-white flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                        Physical & Online Campus
+                        {about.campusBadgeTitle}
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        YOTD Housing Colony, Nankana Sahib
+                        {about.campusBadgeSubtitle}
                       </div>
                     </div>
-                    <span className="text-[11px] font-mono font-semibold text-cyan-400">
-                      Air-Conditioned Lab
+                    <span className="text-[11px] font-mono font-semibold text-cyan-400 shrink-0">
+                      {about.campusBadgeTag}
                     </span>
                   </div>
                 </div>
@@ -55,17 +73,17 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
           {/* Right: Mission & Vision */}
           <div className="lg:col-span-6 space-y-6 text-left">
             <span className="text-xs font-bold uppercase tracking-widest text-cyan-400">
-              ABOUT SKILLAI
+              {about.eyebrow}
             </span>
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-white font-display leading-tight">
-              Empowering Learners <br />
+              {about.headingLine1} <br />
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">
-                for a Smarter Tomorrow
+                {about.headingHighlight}
               </span>
             </h2>
 
             <p className="text-slate-300 text-sm sm:text-base leading-relaxed">
-              SkillAI Tech Institute Nankana is a modern technology training institute focused on Artificial Intelligence, automation, programming and digital skills. We provide practical, hands-on training with real-world projects to help students build a brighter future.
+              {about.description}
             </p>
 
             {/* Mission & Vision Cards */}
@@ -74,9 +92,9 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
                 <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mb-3 text-amber-400">
                   <Target className="w-5 h-5" />
                 </div>
-                <h3 className="text-sm font-bold text-white mb-1">Our Mission</h3>
+                <h3 className="text-sm font-bold text-white mb-1">{about.missionTitle}</h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Provide future-ready tech skills to every student.
+                  {about.missionText}
                 </p>
               </div>
 
@@ -84,9 +102,9 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
                 <div className="w-9 h-9 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center mb-3 text-cyan-400">
                   <Compass className="w-5 h-5" />
                 </div>
-                <h3 className="text-sm font-bold text-white mb-1">Our Vision</h3>
+                <h3 className="text-sm font-bold text-white mb-1">{about.visionTitle}</h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  To strengthen Pakistan's AI and tech learning ecosystem.
+                  {about.visionText}
                 </p>
               </div>
             </div>
@@ -95,7 +113,7 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
             <div className="pt-2">
               <button
                 onClick={() => setKnowMoreModal(true)}
-                className="inline-flex items-center gap-2 bg-[#061426] hover:bg-cyan-500/20 text-cyan-300 hover:text-white font-semibold text-sm px-6 py-3 rounded-full border border-cyan-500/40 transition-all shadow-md group"
+                className="inline-flex items-center gap-2 bg-[#061426] hover:bg-cyan-500/20 text-cyan-300 hover:text-white font-semibold text-sm px-6 py-3 rounded-full border border-cyan-500/40 transition-all shadow-md group cursor-pointer"
               >
                 <span>Know More</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
@@ -104,10 +122,10 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
           </div>
         </div>
 
-        {/* Key Stats Counter Bar matching reference */}
+        {/* Key Stats Counter Bar */}
         <div className="rounded-3xl bg-gradient-to-r from-[#06162d] via-[#081e3d] to-[#06162d] border border-cyan-500/30 p-6 sm:p-8 shadow-2xl">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 sm:gap-8 divide-y sm:divide-y-0 sm:divide-x divide-slate-800">
-            {INSTITUTE_STATS.map((stat, idx) => {
+            {about.stats.map((stat, idx) => {
               const getStatIcon = () => {
                 switch (stat.icon) {
                   case 'Users':
@@ -123,7 +141,7 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
 
               return (
                 <div
-                  key={idx}
+                  key={stat.id}
                   className={`flex items-center gap-4 ${
                     idx !== 0 ? 'pt-4 sm:pt-0 sm:pl-8' : ''
                   }`}
@@ -131,8 +149,8 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
                   <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0">
                     {getStatIcon()}
                   </div>
-                  <div>
-                    <div className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white font-display flex items-baseline">
+                  <div className="text-left">
+                    <div className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white font-display flex items-baseline tabular-nums">
                       <span>{stat.value}</span>
                       <span className="text-cyan-400">{stat.suffix}</span>
                     </div>
@@ -151,7 +169,7 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
       {knowMoreModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
           <div
-            className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-[#08152b] border border-cyan-500/30 rounded-3xl p-6 sm:p-8 text-slate-100 shadow-2xl"
+            className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-[#08152b] border border-cyan-500/30 rounded-3xl p-6 sm:p-8 text-slate-100 shadow-2xl text-left"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -171,28 +189,18 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
               </h3>
 
               <p className="text-sm text-slate-300 leading-relaxed">
-                Founded with a mission to bring world-class technological education to Nankana Sahib, SkillAI is pioneering practical artificial intelligence, agentic automation, web development, and digital literacy.
+                {about.description}
               </p>
 
               <div className="space-y-3 pt-2">
                 <h4 className="text-sm font-bold text-white">Campus Highlights:</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300">
-                  <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#030914] border border-slate-800">
-                    <CheckCircle className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span>High-Speed Fiber Optic Internet & Generator Backup</span>
-                  </div>
-                  <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#030914] border border-slate-800">
-                    <CheckCircle className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span>Modern Dual-Display Student Workstations</span>
-                  </div>
-                  <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#030914] border border-slate-800">
-                    <CheckCircle className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span>1-on-1 Code Review & Mentorship Sessions</span>
-                  </div>
-                  <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#030914] border border-slate-800">
-                    <CheckCircle className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span>Freelance Profile Launch & Earnings Mentorship</span>
-                  </div>
+                  {about.highlights.map((highlight, hIdx) => (
+                    <div key={hIdx} className="flex items-center gap-2 p-2.5 rounded-xl bg-[#030914] border border-slate-800">
+                      <CheckCircle className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <span>{highlight}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -220,3 +228,4 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
     </section>
   );
 }
+

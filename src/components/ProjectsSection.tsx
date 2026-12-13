@@ -1,24 +1,36 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   Bot, 
   Mic, 
-  Globe, 
-  BarChart, 
-  GitFork, 
+  Smartphone,
   ArrowRight, 
   Sparkles, 
   X, 
   CheckCircle2, 
   Play, 
-  Send 
+  Send,
+  Share2,
+  TrendingUp
 } from 'lucide-react';
-import { STUDENT_PROJECTS } from '../data/instituteData';
+import { websiteStore } from '../services/websiteStore';
 import { StudentProject } from '../types';
 import TiltCard from './TiltCard';
 
 export default function ProjectsSection() {
+  const [projects, setProjects] = useState<StudentProject[]>(() => websiteStore.getProjects());
   const [selectedProject, setSelectedProject] = useState<StudentProject | null>(null);
-  const [activeTab, setActiveTab] = useState<'all' | 'ai' | 'web' | 'data' | 'automation'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'ai' | 'web' | 'data' | 'automation' | 'mobile' | 'social'>('all');
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const sync = () => setProjects(websiteStore.getProjects());
+    window.addEventListener('skillai_data_updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('skillai_data_updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   
   // Interactive mini simulator state for modal
   const [simChatInput, setSimChatInput] = useState('');
@@ -46,23 +58,39 @@ export default function ProjectsSection() {
   };
 
   const getVisual = (project: StudentProject) => {
+    if (project.thumbnailUrl && !failedThumbIds[project.id]) {
+      return (
+        <div className="w-full aspect-video rounded-xl bg-[#0b162c] border border-cyan-500/25 overflow-hidden relative flex items-center justify-center">
+          <img
+            src={project.thumbnailUrl}
+            alt={project.title}
+            referrerPolicy="no-referrer"
+            onError={() =>
+              setFailedThumbIds((prev) => ({ ...prev, [project.id]: true }))
+            }
+            className="w-full h-full object-contain"
+          />
+        </div>
+      );
+    }
+
     switch (project.demoType) {
       case 'chatbot':
         return (
-          <div className="w-full h-32 rounded-xl bg-[#030914] border border-cyan-500/20 p-2.5 flex flex-col justify-between overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-1">
-              <span className="text-[10px] font-mono text-cyan-400">SkillAI Agent v2</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <div className="w-full aspect-video rounded-xl bg-[#030914] border border-cyan-500/20 p-3 flex flex-col justify-between overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+              <span className="text-[11px] font-mono text-cyan-400">SkillAI Agent</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             </div>
-            <div className="space-y-1.5 my-1">
-              <div className="bg-slate-800/80 rounded-md p-1.5 text-[10px] text-slate-300 w-4/5">
+            <div className="space-y-2 my-1">
+              <div className="bg-slate-800/80 rounded-lg p-2 text-[11px] text-slate-300 w-4/5">
                 Can I learn AI without coding?
               </div>
-              <div className="bg-cyan-950/80 border border-cyan-500/30 rounded-md p-1.5 text-[10px] text-cyan-200 w-5/6 ml-auto">
+              <div className="bg-cyan-950/80 border border-cyan-500/30 rounded-lg p-2 text-[11px] text-cyan-200 w-5/6 ml-auto">
                 Yes! We start with foundational logic & visual tools.
               </div>
             </div>
-            <div className="h-4 rounded bg-slate-800/60 flex items-center px-1.5 text-[8px] text-slate-500">
+            <div className="h-5 rounded bg-slate-800/60 flex items-center px-2 text-[9px] text-slate-500">
               Type your message...
             </div>
           </div>
@@ -70,25 +98,23 @@ export default function ProjectsSection() {
 
       case 'voice':
         return (
-          <div className="w-full h-32 rounded-xl bg-[#030a17] border border-indigo-500/20 p-3 flex flex-col items-center justify-center relative overflow-hidden">
-            <div className="w-10 h-10 rounded-full bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 mb-2 shadow-[0_0_15px_rgba(99,102,241,0.3)]">
-              <Mic className="w-5 h-5 animate-pulse" />
+          <div className="w-full aspect-video rounded-xl bg-[#030a17] border border-indigo-500/20 p-4 flex flex-col items-center justify-center relative overflow-hidden">
+            <div className="w-12 h-12 rounded-full bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 mb-3 shadow-[0_0_15px_rgba(99,102,241,0.3)]">
+              <Mic className="w-6 h-6" />
             </div>
             {/* Audio wave visualization bars */}
-            <div className="flex items-center gap-1 h-6">
+            <div className="flex items-center gap-1.5 h-8">
               {[40, 70, 95, 60, 85, 45, 100, 75, 30, 80, 50].map((h, i) => (
                 <div
                   key={i}
-                  className="w-1 bg-gradient-to-t from-cyan-400 to-indigo-400 rounded-full animate-pulse"
+                  className="w-1.5 bg-gradient-to-t from-cyan-400 to-indigo-400 rounded-full"
                   style={{
-                    height: `${h}%`,
-                    animationDelay: `${i * 0.1}s`,
-                    animationDuration: '1s'
+                    height: `${h}%`
                   }}
                 />
               ))}
             </div>
-            <span className="text-[10px] font-mono text-indigo-300/80 mt-1">
+            <span className="text-[11px] font-mono text-indigo-300/80 mt-2">
               Ultra-low Latency Speech
             </span>
           </div>
@@ -96,21 +122,21 @@ export default function ProjectsSection() {
 
       case 'web':
         return (
-          <div className="w-full h-32 rounded-xl bg-[#030914] border border-blue-500/20 p-2 flex flex-col justify-between overflow-hidden">
-            <div className="flex items-center gap-1 border-b border-slate-800 pb-1">
-              <div className="w-2 h-2 rounded-full bg-rose-500/60" />
-              <div className="w-2 h-2 rounded-full bg-amber-500/60" />
-              <div className="w-2 h-2 rounded-full bg-emerald-500/60" />
-              <div className="text-[9px] text-slate-500 font-mono ml-1 truncate">
+          <div className="w-full aspect-video rounded-xl bg-[#030914] border border-blue-500/20 p-3 flex flex-col justify-between overflow-hidden">
+            <div className="flex items-center gap-1.5 border-b border-slate-800 pb-1.5">
+              <div className="w-2.5 h-2.5 rounded-full bg-rose-500/60" />
+              <div className="w-2.5 h-2.5 rounded-full bg-amber-500/60" />
+              <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/60" />
+              <div className="text-[10px] text-slate-500 font-mono ml-1.5 truncate">
                 https://modernstore.pk
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-1.5 my-1">
-              <div className="h-10 rounded bg-cyan-950/40 border border-cyan-500/20" />
-              <div className="h-10 rounded bg-blue-950/40 border border-blue-500/20" />
-              <div className="h-10 rounded bg-indigo-950/40 border border-indigo-500/20" />
+            <div className="grid grid-cols-3 gap-2 my-1">
+              <div className="h-16 rounded-lg bg-cyan-950/40 border border-cyan-500/20" />
+              <div className="h-16 rounded-lg bg-blue-950/40 border border-blue-500/20" />
+              <div className="h-16 rounded-lg bg-indigo-950/40 border border-indigo-500/20" />
             </div>
-            <div className="h-3 rounded bg-slate-800/80 flex items-center justify-between px-2 text-[8px] text-slate-400">
+            <div className="h-4 rounded bg-slate-800/80 flex items-center justify-between px-2.5 text-[9px] text-slate-400">
               <span>Checkout Flow</span>
               <span className="text-emerald-400">Ready</span>
             </div>
@@ -119,18 +145,18 @@ export default function ProjectsSection() {
 
       case 'dashboard':
         return (
-          <div className="w-full h-32 rounded-xl bg-[#030914] border border-emerald-500/20 p-2 flex flex-col justify-between overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-1 text-[9px] text-emerald-400 font-mono">
-              <span>Sales KPI Dashboard</span>
+          <div className="w-full aspect-video rounded-xl bg-[#030914] border border-emerald-500/20 p-3 flex flex-col justify-between overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5 text-[10px] text-emerald-400 font-mono">
+              <span>Analytics Dashboard</span>
               <span className="text-slate-400">+28.4%</span>
             </div>
-            <div className="grid grid-cols-4 gap-1 items-end h-14 pt-1">
+            <div className="grid grid-cols-4 gap-2 items-end h-20 pt-1">
               <div className="h-[40%] bg-emerald-500/40 rounded-t" />
               <div className="h-[75%] bg-emerald-500/60 rounded-t" />
               <div className="h-[60%] bg-cyan-500/60 rounded-t" />
               <div className="h-[100%] bg-teal-400 rounded-t shadow-[0_0_10px_rgba(45,212,191,0.4)]" />
             </div>
-            <div className="flex items-center justify-between text-[8px] text-slate-400">
+            <div className="flex items-center justify-between text-[9px] text-slate-400">
               <span>Q1</span>
               <span>Q2</span>
               <span>Q3</span>
@@ -141,30 +167,84 @@ export default function ProjectsSection() {
 
       case 'workflow':
         return (
-          <div className="w-full h-32 rounded-xl bg-[#030814] border border-rose-500/20 p-2 flex flex-col items-center justify-center relative overflow-hidden">
-            {/* n8n logo stylized */}
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-6 h-6 rounded-lg bg-rose-600/30 border border-rose-500 flex items-center justify-center text-rose-300 font-black text-xs font-mono">
+          <div className="w-full aspect-video rounded-xl bg-[#030814] border border-rose-500/20 p-4 flex flex-col items-center justify-center relative overflow-hidden">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-600/30 border border-rose-500 flex items-center justify-center text-rose-300 font-black text-xs font-mono">
                 n8n
               </div>
-              <div className="h-0.5 w-6 bg-cyan-500/40" />
-              <div className="w-6 h-6 rounded-lg bg-cyan-600/30 border border-cyan-500 flex items-center justify-center text-cyan-300 text-xs">
-                <Bot className="w-3.5 h-3.5" />
+              <div className="h-0.5 w-8 bg-cyan-500/40" />
+              <div className="w-9 h-9 rounded-xl bg-cyan-600/30 border border-cyan-500 flex items-center justify-center text-cyan-300">
+                <Bot className="w-4 h-4" />
               </div>
-              <div className="h-0.5 w-6 bg-indigo-500/40" />
-              <div className="w-6 h-6 rounded-lg bg-indigo-600/30 border border-indigo-500 flex items-center justify-center text-indigo-300 text-xs">
-                <Send className="w-3 h-3" />
+              <div className="h-0.5 w-8 bg-indigo-500/40" />
+              <div className="w-9 h-9 rounded-xl bg-indigo-600/30 border border-indigo-500 flex items-center justify-center text-indigo-300">
+                <Send className="w-4 h-4" />
               </div>
             </div>
-            <span className="text-[10px] text-rose-300/90 font-mono">
+            <span className="text-[11px] text-rose-300/90 font-mono">
               Auto-Lead Qualification Flow
             </span>
+          </div>
+        );
+      case 'mobile':
+        return (
+          <div className="w-full aspect-video rounded-xl bg-[#030814] border border-pink-500/20 p-3 flex items-center justify-center gap-4 overflow-hidden">
+            <div className="w-16 h-28 rounded-xl bg-slate-900 border border-pink-400/40 flex flex-col items-center justify-between p-2">
+              <div className="w-6 h-1 rounded-full bg-slate-700" />
+              <Smartphone className="w-6 h-6 text-pink-400" />
+              <div className="w-5 h-1 rounded-full bg-emerald-400" />
+            </div>
+            <div className="text-left space-y-1">
+              <span className="text-xs font-mono text-pink-300 block">Flutter App</span>
+              <span className="text-[10px] text-slate-400 block">Android & iOS Ready</span>
+            </div>
+          </div>
+        );
+
+      case 'social':
+        return (
+          <div className="w-full aspect-video rounded-xl bg-[#030914] border border-amber-500/25 p-3 flex flex-col justify-between overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5 text-[10px] font-mono">
+              <span className="text-amber-300 flex items-center gap-1.5">
+                <Share2 className="w-3.5 h-3.5" />
+                Meta & Reels Studio
+              </span>
+              <span className="text-emerald-400 inline-flex items-center gap-0.5">
+                <TrendingUp className="w-3 h-3" />
+                3.4x
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 my-1">
+              <div className="h-16 rounded-lg bg-gradient-to-br from-amber-500/20 to-rose-500/20 border border-amber-400/25 flex flex-col items-center justify-center">
+                <span className="text-[10px] font-bold text-white">Reels</span>
+                <span className="text-[9px] text-amber-300">18K views</span>
+              </div>
+              <div className="h-16 rounded-lg bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border border-cyan-400/25 flex flex-col items-center justify-center">
+                <span className="text-[10px] font-bold text-white">Ads</span>
+                <span className="text-[9px] text-cyan-300">180+ leads</span>
+              </div>
+              <div className="h-16 rounded-lg bg-gradient-to-br from-emerald-500/20 to-teal-500/20 border border-emerald-400/25 flex flex-col items-center justify-center">
+                <span className="text-[10px] font-bold text-white">DM Bot</span>
+                <span className="text-[9px] text-emerald-300">Active</span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
+              <span>IG · FB · TikTok</span>
+              <span className="text-amber-300">30-Day Calendar</span>
+            </div>
+          </div>
+        );
+
+      default:
+        return (
+          <div className="w-full aspect-video rounded-xl bg-[#030814] border border-cyan-500/20 p-3 flex items-center justify-center">
+            <Sparkles className="w-6 h-6 text-cyan-400" />
           </div>
         );
     }
   };
 
-  const filteredProjects = STUDENT_PROJECTS.filter((proj) => {
+  const filteredProjects = projects.filter((proj) => {
     if (activeTab === 'all') return true;
     return proj.category === activeTab;
   });
@@ -198,41 +278,45 @@ export default function ProjectsSection() {
           </button>
         </div>
 
-        {/* 5 Project Cards in responsive grid matching reference */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5">
+        {/* Spacious 3-Column 16:9 Project Cards Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredProjects.map((project) => (
-            <TiltCard key={project.id} maxTilt={8}>
+            <TiltCard key={project.id} maxTilt={6}>
               <div
                 onClick={() => setSelectedProject(project)}
-                className="cursor-pointer group h-full rounded-2xl bg-gradient-to-b from-[#071529] to-[#040e1e] border border-cyan-500/20 hover:border-cyan-400/60 p-3.5 flex flex-col justify-between transition-all duration-300 hover:shadow-[0_0_30px_rgba(6,182,212,0.2)]"
+                className="cursor-pointer group h-full rounded-2xl bg-gradient-to-b from-[#071529] to-[#040e1e] border border-cyan-500/20 hover:border-cyan-400/60 p-4 flex flex-col justify-between transition-all duration-300 hover:shadow-[0_0_30px_rgba(6,182,212,0.2)] text-left"
               >
                 <div>
-                  {/* Interactive Visual Window */}
-                  <div className="mb-3 rounded-xl overflow-hidden group-hover:scale-[1.02] transition-transform duration-300">
+                  {/* 16:9 Visual / Thumbnail Window */}
+                  <div className="mb-4 rounded-xl overflow-hidden group-hover:scale-[1.01] transition-transform duration-300">
                     {getVisual(project)}
                   </div>
 
-                  {/* Title & Author matching reference */}
-                  <h3 className="text-base font-bold text-white group-hover:text-cyan-300 transition-colors font-display">
+                  {/* Title & Author */}
+                  <h3 className="text-lg font-bold text-white group-hover:text-cyan-300 transition-colors font-display">
                     {project.title}
                   </h3>
 
-                  <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-300">
-                    <span className="w-5 h-5 rounded-full bg-cyan-600/30 border border-cyan-500/40 flex items-center justify-center text-[10px] font-bold text-cyan-300">
+                  <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-300">
+                    <span className="w-5 h-5 rounded-full bg-cyan-600/30 border border-cyan-500/40 flex items-center justify-center text-[10px] font-bold text-cyan-300 shrink-0">
                       {project.studentName.charAt(0)}
                     </span>
                     <span className="font-medium text-slate-200">{project.studentName}</span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-[11px] text-cyan-400/90 font-mono truncate">
+                      {project.course}
+                    </span>
                   </div>
 
-                  <p className="text-[11px] text-cyan-400/80 mt-1 font-mono truncate">
-                    {project.course}
+                  <p className="text-xs text-slate-400 mt-2 line-clamp-2 leading-relaxed">
+                    {project.summary}
                   </p>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between">
-                  <span className="text-[10px] text-slate-400">Click to preview demo</span>
-                  <div className="w-6 h-6 rounded-full bg-cyan-500/10 flex items-center justify-center text-cyan-400 group-hover:bg-cyan-400 group-hover:text-slate-950 transition-colors">
-                    <ArrowRight className="w-3 h-3" />
+                  <span className="text-[11px] text-slate-400">Click to preview demo</span>
+                  <div className="w-7 h-7 rounded-full bg-cyan-500/10 flex items-center justify-center text-cyan-400 group-hover:bg-cyan-400 group-hover:text-slate-950 transition-colors">
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </div>
                 </div>
               </div>
@@ -252,12 +336,13 @@ export default function ProjectsSection() {
             onClick={(e) => e.stopPropagation()}
           >
             <button
+              type="button"
               onClick={() => setSelectedProject(null)}
-              className="absolute top-4 right-4 sm:top-5 sm:right-5 flex items-center gap-1 px-3 py-1 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 hover:text-white text-xs font-bold transition-all shadow-sm cursor-pointer z-10"
-              title="Cut / Close"
+              aria-label="Close Preview"
+              className="absolute top-4 right-4 sm:top-5 sm:right-5 p-2 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 hover:text-white transition-all shadow-sm cursor-pointer z-10"
+              title="Close"
             >
               <X className="w-4 h-4" />
-              <span>Cut</span>
             </button>
 
             <div className="space-y-4">
@@ -282,6 +367,17 @@ export default function ProjectsSection() {
               <p className="text-sm text-slate-300 leading-relaxed">
                 {selectedProject.summary}
               </p>
+
+              {selectedProject.thumbnailUrl && !failedThumbIds[selectedProject.id] && (
+                <div className="rounded-2xl overflow-hidden bg-[#0b162c] border border-cyan-500/25 aspect-video flex items-center justify-center">
+                  <img
+                    src={selectedProject.thumbnailUrl}
+                    alt={selectedProject.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              )}
 
               {/* Interactive Demo Simulation Area */}
               <div className="p-4 rounded-2xl bg-[#030814] border border-cyan-500/25 space-y-3">
@@ -361,7 +457,9 @@ export default function ProjectsSection() {
 
                 {(selectedProject.demoType === 'web' ||
                   selectedProject.demoType === 'dashboard' ||
-                  selectedProject.demoType === 'workflow') && (
+                  selectedProject.demoType === 'workflow' ||
+                  selectedProject.demoType === 'mobile' ||
+                  selectedProject.demoType === 'social') && (
                   <div className="space-y-2">
                     <div className="text-xs text-emerald-400 font-semibold flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4" />

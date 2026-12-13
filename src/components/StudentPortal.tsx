@@ -25,32 +25,41 @@ import {
   Send,
   Upload,
   Search,
-  ShieldCheck,
   HelpCircle,
   Eye,
   AlertCircle,
   Sliders,
-  ChevronRight
+  ChevronRight,
+  UserPlus,
+  Snowflake,
+  KeyRound,
+  ArrowLeft
 } from 'lucide-react';
 import { portalStore } from '../services/portalStore';
+import { adminStore } from '../services/adminStore';
+import {
+  sanitizeExternalUrl,
+  validateStudentSession,
+  touchStudentSession,
+  validatePasswordStrength
+} from '../services/securityService';
 import { PortalStudent, Course, AssignmentItem, PracticalProjectItem } from '../types';
 import CertificateViewModal from './portal/CertificateViewModal';
 import { INSTITUTE_INFO, COURSES } from '../data/instituteData';
+import { SkillAILogo } from './SkillAILogo';
 
 interface StudentPortalProps {
   isOpen: boolean;
   onClose: () => void;
   prefillStudentId?: string;
   onOpenApplyModal?: () => void;
-  onOpenAdminDashboard?: () => void;
 }
 
 export default function StudentPortal({
   isOpen,
   onClose,
   prefillStudentId,
-  onOpenApplyModal,
-  onOpenAdminDashboard
+  onOpenApplyModal
 }: StudentPortalProps) {
   const [currentStudent, setCurrentStudent] = useState<PortalStudent>(portalStore.getCurrentStudent());
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -58,15 +67,43 @@ export default function StudentPortal({
     'dashboard' | 'courses' | 'lectures' | 'schedule' | 'assignments' |
     'projects' | 'progress' | 'attendance' | 'fees' | 'certificates' |
     'profile' | 'notifications' | 'support' | 'announcements' | 'resources' |
-    'roadmap' | 'admin'
+    'roadmap'
   >('dashboard');
 
-  // Login credentials state
+  // Login, Sign Up & Forgot Password state
+  const [authMode, setAuthMode] = useState<'login' | 'signup' | 'forgot'>('login');
   const [loginQuery, setLoginQuery] = useState(prefillStudentId || '');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [loginNotice, setLoginNotice] = useState('');
+  const [loginSuccess, setLoginSuccess] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [resourceToast, setResourceToast] = useState<string | null>(null);
+  const [frozenNotice, setFrozenNotice] = useState<{ name: string; studentId: string; reason: string } | null>(null);
+  const [forgotStep, setForgotStep] = useState<'verify' | 'reset'>('verify');
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [forgotVerifyFactor, setForgotVerifyFactor] = useState('');
+  const [verifiedStudentForReset, setVerifiedStudentForReset] = useState<PortalStudent | null>(null);
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
+  const liveCourses = adminStore.getCourses();
+  const availableCourses = liveCourses.length > 0 ? liveCourses : COURSES;
+
+  const [signUpForm, setSignUpForm] = useState({
+    fullName: '',
+    fatherName: '',
+    whatsappNumber: '',
+    email: '',
+    city: 'Nankana Sahib',
+    education: 'Intermediate / ICS',
+    course: availableCourses[0]?.title || COURSES[0].title,
+    mode: 'Physical Campus (Nankana)',
+    timing: 'Evening (5:00 PM – 7:00 PM)',
+    password: ''
+  });
 
   // Modals & sub-state
-  const [playingVideo, setPlayingVideo] = useState<{ title: string; week: string } | null>(null);
+  const [playingVideo, setPlayingVideo] = useState<{ title: string; week: string; videoUrl?: string } | null>(null);
   const [selectedCertificate, setSelectedCertificate] = useState<{
     title: string;
     studentName: string;
@@ -104,6 +141,9 @@ export default function StudentPortal({
     education: ''
   });
   const [profileSavedToast, setProfileSavedToast] = useState(false);
+  const [newPortalPassword, setNewPortalPassword] = useState('');
+  const [confirmPortalPassword, setConfirmPortalPassword] = useState('');
+  const [passwordUpdateMessage, setPasswordUpdateMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // In-portal AI support state
   const [supportInput, setSupportInput] = useState('');
@@ -130,20 +170,34 @@ export default function StudentPortal({
 
   useEffect(() => {
     if (isOpen) {
+      setLoginError('');
+      setLoginNotice('');
+      setLoginSuccess('');
+      setFrozenNotice(null);
       if (prefillStudentId) {
-        const student = portalStore.login(prefillStudentId);
-        if (student) {
-          setCurrentStudent({ ...student });
-          setIsLoggedIn(true);
-          setLoginQuery(student.studentId);
-          setEditProfileForm({
-            name: student.name,
-            fatherName: student.fatherName,
-            whatsapp: student.whatsapp,
-            email: student.email,
-            city: student.city,
-            education: student.education
-          });
+        const account = portalStore.inspectAccountStatus(prefillStudentId);
+        if (account.student) {
+          setIsLoggedIn(false);
+          setAuthMode('login');
+          setLoginQuery(account.student.studentId);
+          setLoginPassword('');
+          if (account.status === 'pending') {
+            setLoginNotice(
+              `Approval Pending: ${account.student.name} (${account.student.studentId}), aap ki request Admin ke paas pending hai. Jab Admin approve karega tab aap sign in kar sakein ge.`
+            );
+          } else if (account.status === 'frozen') {
+            setFrozenNotice({
+              name: account.student.name,
+              studentId: account.student.studentId,
+              reason: account.student.freezeReason || 'Fee unpaid or administrative hold'
+            });
+          } else if (account.status === 'rejected') {
+            setLoginError('Aap ki sign-up request Admin ne approve nahi ki. Institute office se rabta karein.');
+          } else {
+            setLoginSuccess(
+              `Account Active (${account.student.studentId}): Apna portal password enter karke sign in karein.`
+            );
+          }
           return;
         }
       }
@@ -151,30 +205,295 @@ export default function StudentPortal({
     }
   }, [isOpen, prefillStudentId]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const syncFreezeState = () => {
+      const all = portalStore.getAllStudents();
+      const active = all.find(s => s.studentId === currentStudent.studentId);
+      if (isLoggedIn && active?.isFrozen) {
+        portalStore.signOutStudent();
+        setIsLoggedIn(false);
+        setAuthMode('login');
+        setFrozenNotice({
+          name: active.name,
+          studentId: active.studentId,
+          reason: active.freezeReason || 'Fee unpaid or administrative hold'
+        });
+      }
+    };
+    window.addEventListener('skillai_data_updated', syncFreezeState);
+    window.addEventListener('storage', syncFreezeState);
+    return () => {
+      window.removeEventListener('skillai_data_updated', syncFreezeState);
+      window.removeEventListener('storage', syncFreezeState);
+    };
+  }, [isOpen, isLoggedIn, currentStudent.studentId]);
+
+  // Monitor student in-memory session idle & lifetime expiry
+  useEffect(() => {
+    if (!isOpen || !isLoggedIn) return;
+    const handleActivity = () => touchStudentSession();
+    window.addEventListener('mousedown', handleActivity);
+    window.addEventListener('keydown', handleActivity);
+
+    const interval = window.setInterval(() => {
+      const status = validateStudentSession(currentStudent.studentId);
+      if (!status.valid) {
+        portalStore.signOutStudent();
+        setIsLoggedIn(false);
+        setAuthMode('login');
+        setLoginPassword('');
+        setLoginError(
+          status.reason === 'idle'
+            ? 'Inactivity timeout: Aap ka portal session 30 minutes idle rehne par lock ho gaya hai. Dubara sign in karein.'
+            : 'Session expired. Please sign in again to continue.'
+        );
+      }
+    }, 30000);
+
+    return () => {
+      window.removeEventListener('mousedown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.clearInterval(interval);
+    };
+  }, [isOpen, isLoggedIn, currentStudent.studentId]);
+
   if (!isOpen) return null;
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLoginError('');
+    setLoginNotice('');
+    setLoginSuccess('');
+    setFrozenNotice(null);
+
     if (!loginQuery.trim()) {
       setLoginError('Please enter your Student ID, Email, or WhatsApp Number.');
       return;
     }
 
-    const found = portalStore.login(loginQuery);
-    if (found) {
-      setCurrentStudent({ ...found });
-      setIsLoggedIn(true);
-      setLoginError('');
-      refreshStudentState();
-    } else {
-      setLoginError(`No registered student found for "${loginQuery}". Please check your Student ID or enroll first.`);
+    setIsLoggingIn(true);
+    try {
+      const res = await portalStore.verifyStudentLogin(loginQuery, loginPassword);
+      if (res.ok && res.student) {
+        setCurrentStudent({ ...res.student });
+        setIsLoggedIn(true);
+        setLoginError('');
+        setLoginNotice('');
+        setFrozenNotice(null);
+        refreshStudentState();
+      } else if (res.reason === 'rate_limited') {
+        setIsLoggedIn(false);
+        setLoginError(
+          `Too many failed attempts. Security lockout active — please wait ${res.retryAfterSec || 60} seconds before trying again.`
+        );
+      } else if (res.reason === 'pending' && res.student) {
+        setIsLoggedIn(false);
+        setLoginNotice(
+          `Approval Pending: ${res.student.name} (${res.student.studentId}), aap ki request abhi Admin approval ke liye pending hai. Admin approve karne ke baad hi aap login kar sakein ge.`
+        );
+      } else if (res.reason === 'frozen' && res.student) {
+        setIsLoggedIn(false);
+        setFrozenNotice({
+          name: res.student.name,
+          studentId: res.student.studentId,
+          reason: res.student.freezeReason || 'Fee unpaid or administrative hold'
+        });
+      } else if (res.reason === 'rejected') {
+        setIsLoggedIn(false);
+        setLoginError(
+          `Request Not Approved: Aap ki registration request Admin ki taraf se approve nahi hui. Mazeed maloomat ke liye WhatsApp ${INSTITUTE_INFO.phone} par rabta karein.`
+        );
+      } else if (res.reason === 'wrong_password') {
+        setIsLoggedIn(false);
+        const attemptsHint =
+          typeof res.remainingAttempts === 'number' && res.remainingAttempts <= 2
+            ? ` (${res.remainingAttempts} attempt(s) remaining before temporary cooldown)`
+            : '';
+        setLoginError(`Incorrect portal password. Please enter the password you created during sign up.${attemptsHint}`);
+      } else {
+        setLoginError(`No registered student found for "${loginQuery}". Please check your Student ID or sign up first.`);
+      }
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
-  const handleQuickStudentSwitch = (studentId: string) => {
-    portalStore.setCurrentStudentId(studentId);
-    refreshStudentState();
-    setIsLoggedIn(true);
+  const handleSignUpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    setLoginNotice('');
+
+    if (!signUpForm.fullName.trim() || !signUpForm.whatsappNumber.trim() || !signUpForm.password.trim()) {
+      setLoginError('Please fill in your full name, WhatsApp number, and portal password.');
+      return;
+    }
+
+    const strength = validatePasswordStrength(signUpForm.password, 6);
+    if (!strength.ok) {
+      setLoginError(strength.error || 'Password kam az kam 6 characters (letters + numbers) ka hona chahiye.');
+      return;
+    }
+
+    const newStudent = portalStore.enrollStudentFromAdmission(
+      {
+        fullName: signUpForm.fullName.trim(),
+        fatherName: signUpForm.fatherName.trim() || 'Parent / Guardian',
+        whatsappNumber: signUpForm.whatsappNumber.trim(),
+        email: signUpForm.email.trim(),
+        city: signUpForm.city.trim() || 'Nankana Sahib',
+        education: signUpForm.education,
+        course: signUpForm.course,
+        mode: signUpForm.mode,
+        timing: signUpForm.timing,
+        password: signUpForm.password.trim()
+      },
+      { autoApprove: false }
+    );
+
+    adminStore.addApplication({
+      fullName: newStudent.name,
+      fatherName: newStudent.fatherName,
+      whatsapp: newStudent.whatsapp,
+      email: newStudent.email,
+      city: newStudent.city,
+      education: newStudent.education,
+      course: newStudent.enrolledCourse,
+      mode: signUpForm.mode,
+      timing: signUpForm.timing,
+      referralSource: 'Student Portal Sign Up',
+      status: 'Pending Approval',
+      studentId: newStudent.studentId,
+      notes: `Portal Sign-Up waiting for Admin approval. Student ID: ${newStudent.studentId}`
+    });
+
+    setIsLoggedIn(false);
+    setAuthMode('login');
+    setLoginQuery(newStudent.studentId);
+    setLoginPassword('');
+    setSignUpForm({
+      fullName: '',
+      fatherName: '',
+      whatsappNumber: '',
+      email: '',
+      city: 'Nankana Sahib',
+      education: 'Intermediate / ICS',
+      course: COURSES[0].title,
+      mode: 'Physical Campus (Nankana)',
+      timing: 'Evening (5:00 PM – 7:00 PM)',
+      password: ''
+    });
+    setLoginNotice(
+      `Sign-Up Request Sent! Aap ki Student ID (${newStudent.studentId}) Admin approval ke liye bhej di gayi hai. Admin approve karne ke baad hi aap sign in kar sakein ge.`
+    );
+  };
+
+  const openForgotPasswordMode = () => {
+    setAuthMode('forgot');
+    setForgotStep('verify');
+    setForgotIdentifier(loginQuery.trim());
+    setForgotVerifyFactor('');
+    setVerifiedStudentForReset(null);
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+    setLoginError('');
+    setLoginNotice('');
+    setLoginSuccess('');
+    setFrozenNotice(null);
+  };
+
+  const handleForgotVerifySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    setLoginNotice('');
+    setLoginSuccess('');
+    setFrozenNotice(null);
+
+    if (!forgotIdentifier.trim() || !forgotVerifyFactor.trim()) {
+      setLoginError('Please enter both your Student ID/Email/WhatsApp and verification detail (Father Name or alternate contact).');
+      return;
+    }
+
+    const res = portalStore.verifyStudentForPasswordReset(forgotIdentifier, forgotVerifyFactor);
+    if (res.ok && res.student) {
+      setVerifiedStudentForReset(res.student);
+      setForgotStep('reset');
+      setLoginSuccess(`Identity Verified for ${res.student.name} (${res.student.studentId}). Set your new password below.`);
+    } else if (res.reason === 'rate_limited') {
+      setLoginError(`Too many verification attempts. Please wait ${res.retryAfterSec || 60} seconds before retrying.`);
+    } else if (res.reason === 'pending' && res.student) {
+      setLoginNotice(`Approval Pending: ${res.student.name} (${res.student.studentId}), aap ki sign-up request abhi Admin ke paas pending hai.`);
+    } else if (res.reason === 'frozen' && res.student) {
+      setFrozenNotice({
+        name: res.student.name,
+        studentId: res.student.studentId,
+        reason: res.student.freezeReason || 'Fee unpaid or administrative hold'
+      });
+    } else if (res.reason === 'rejected') {
+      setLoginError('Aap ki registration request approve nahi hui. Institute office se rabta karein.');
+    } else if (res.reason === 'verification_failed') {
+      setLoginError('Verification detail match nahi hui. Apna sahi Father Name ya alternate Email/WhatsApp likhein, ya neechay "Send Reset Request to Admin" par click karein.');
+    } else {
+      setLoginError(`"${forgotIdentifier}" ke naam se koi registered student account nahi mila.`);
+    }
+  };
+
+  const handleForgotResetSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    if (!verifiedStudentForReset) return;
+
+    const strength = validatePasswordStrength(forgotNewPassword, 6);
+    if (!strength.ok) {
+      setLoginError(strength.error || 'New password kam az kam 6 characters (letters + numbers) ka hona chahiye.');
+      return;
+    }
+    if (forgotNewPassword.trim() !== forgotConfirmPassword.trim()) {
+      setLoginError('Dono passwords match nahi kar rahe. Dubara check karein.');
+      return;
+    }
+
+    const updated = portalStore.resetStudentPassword(verifiedStudentForReset.studentId, forgotNewPassword.trim());
+    if (updated) {
+      adminStore.recordStudentResetRequest(updated, 'self-reset');
+      setAuthMode('login');
+      setLoginQuery(updated.studentId);
+      setLoginPassword('');
+      setVerifiedStudentForReset(null);
+      setForgotNewPassword('');
+      setForgotConfirmPassword('');
+      setLoginSuccess(`Password successfully reset for ${updated.name} (${updated.studentId})! Ab apna new password daal kar Log In karein.`);
+    }
+  };
+
+  const handleRequestAdminReset = () => {
+    setLoginError('');
+    setLoginNotice('');
+    setLoginSuccess('');
+    setFrozenNotice(null);
+
+    if (!forgotIdentifier.trim()) {
+      setLoginError('Pehle upar apna Student ID, Email, ya WhatsApp Number likhein.');
+      return;
+    }
+
+    const res = portalStore.requestPasswordResetByStudent(forgotIdentifier);
+    if (res.ok && res.student) {
+      adminStore.recordStudentResetRequest(res.student, 'admin-request');
+      setLoginSuccess(
+        `Reset Request Admin ko bhej di gayi hai! (${res.student.name} · ${res.student.studentId}). Admin Dashboard mein aap ki request show ho rahi hai, ya WhatsApp ${INSTITUTE_INFO.phone} par direct message karein.`
+      );
+    } else if (res.reason === 'frozen' && res.student) {
+      setFrozenNotice({
+        name: res.student.name,
+        studentId: res.student.studentId,
+        reason: res.student.freezeReason || 'Fee unpaid or administrative hold'
+      });
+    } else if (res.reason === 'pending' && res.student) {
+      setLoginNotice(`Aap ki account approval abhi Admin ke paas pending hai (${res.student.studentId}).`);
+    } else {
+      setLoginError(`No student found for "${forgotIdentifier}". Please check your Student ID or WhatsApp number.`);
+    }
   };
 
   const handleLectureToggle = (lectureId: string) => {
@@ -237,6 +556,28 @@ export default function StudentPortal({
     setTimeout(() => setProfileSavedToast(false), 2500);
   };
 
+  const handleChangeOwnPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordUpdateMessage(null);
+    const strength = validatePasswordStrength(newPortalPassword, 6);
+    if (!strength.ok) {
+      setPasswordUpdateMessage({
+        type: 'err',
+        text: strength.error || 'Password kam az kam 6 characters (letters + numbers) ka hona chahiye.'
+      });
+      return;
+    }
+    if (newPortalPassword.trim() !== confirmPortalPassword.trim()) {
+      setPasswordUpdateMessage({ type: 'err', text: 'New password aur Confirm password match nahi kar rahe.' });
+      return;
+    }
+    portalStore.resetStudentPassword(currentStudent.studentId, newPortalPassword.trim());
+    setNewPortalPassword('');
+    setConfirmPortalPassword('');
+    setPasswordUpdateMessage({ type: 'ok', text: 'Aap ka portal password kamyabi se update ho gaya hai!' });
+    refreshStudentState();
+  };
+
   const handleSupportSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!supportInput.trim()) return;
@@ -254,8 +595,8 @@ export default function StudentPortal({
       } else if (qLower.includes('fee') || qLower.includes('paid') || qLower.includes('remaining') || qLower.includes('paisa')) {
         reply = `Aap ka Total Fee: PKR ${currentStudent.feeRecord.totalFee.toLocaleString()}, Paid: PKR ${currentStudent.feeRecord.paidAmount.toLocaleString()}, Remaining Balance: PKR ${currentStudent.feeRecord.remainingAmount.toLocaleString()}. Status: ${currentStudent.feeRecord.status}.`;
       } else if (qLower.includes('assignment') || qLower.includes('homework')) {
-        const pendingCount = currentStudent.assignments.filter(a => a.status === 'Pending').length;
-        reply = `Aap ki filhal ${pendingCount} pending assignment(s) hain. Aap "Assignments" tab se directly GitHub link submit kar saktay hain.`;
+        const pendingCount = portalStore.getAssignmentsForStudent(currentStudent).filter(a => a.status === 'Pending').length;
+        reply = `Aap ki (${currentStudent.enrolledCourse}) ki filhal ${pendingCount} pending assignment(s) hain. Aap "Assignments" tab se directly GitHub link submit kar saktay hain.`;
       } else if (qLower.includes('certificate') || qLower.includes('sanad')) {
         reply = `Aap ka course progress ${currentStudent.progressPercent}% hai. 100% complete hone par automatic verifiable certificate issue ho jata hai!`;
       } else {
@@ -266,7 +607,10 @@ export default function StudentPortal({
     }, 400);
   };
 
-  const allRegisteredStudents = portalStore.getAllStudents();
+  const courseAssignments = portalStore.getAssignmentsForStudent(currentStudent);
+  const courseLectures = portalStore.getLecturesForStudent(currentStudent);
+  const courseProjects = portalStore.getProjectsForStudent(currentStudent);
+  const courseResources = portalStore.getResourcesForStudent(currentStudent);
   const unreadNotificationsCount = currentStudent.notifications.filter(n => !n.read).length;
 
   return (
@@ -279,11 +623,7 @@ export default function StudentPortal({
         <div className="px-4 py-3 bg-[#030914] border-b border-cyan-500/20 flex items-center justify-between shrink-0">
           {/* Logo & Institute Name */}
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-600 to-blue-600 p-[2px] shadow-[0_0_15px_rgba(6,182,212,0.4)]">
-              <div className="w-full h-full bg-[#030914] rounded-[10px] flex items-center justify-center font-display font-extrabold text-cyan-400 text-lg">
-                S
-              </div>
-            </div>
+            <SkillAILogo size="sm" showText={false} />
             <div>
               <div className="font-extrabold text-white text-sm font-display tracking-wide">
                 SKILL<span className="text-cyan-400">AI</span> PORTAL <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950/80 text-cyan-300 border border-cyan-500/30 ml-1">LMS v2.4</span>
@@ -298,20 +638,11 @@ export default function StudentPortal({
           <div className="flex items-center gap-2 sm:gap-3">
             {isLoggedIn && (
               <>
-                {/* Active Student Switcher Dropdown */}
-                <div className="hidden md:flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#08152b] border border-slate-700 text-xs">
-                  <span className="text-slate-400 text-[11px]">Active Student:</span>
-                  <select
-                    value={currentStudent.studentId}
-                    onChange={(e) => handleQuickStudentSwitch(e.target.value)}
-                    className="bg-transparent text-cyan-300 font-semibold focus:outline-none cursor-pointer"
-                  >
-                    {allRegisteredStudents.map((s) => (
-                      <option key={s.studentId} value={s.studentId} className="bg-[#071328] text-white">
-                        {s.name} ({s.studentId}) — {s.enrolledCourse}
-                      </option>
-                    ))}
-                  </select>
+                {/* Signed-in Student Badge (Private to Own Account Only) */}
+                <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-xl bg-[#08152b] border border-slate-700 text-xs">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="text-cyan-300 font-semibold">{currentStudent.name}</span>
+                  <span className="text-slate-500 font-mono text-[11px]">({currentStudent.studentId})</span>
                 </div>
 
                 {/* Notifications Trigger */}
@@ -347,36 +678,138 @@ export default function StudentPortal({
               </>
             )}
 
-            {/* Cut / Close Portal Button */}
+            {/* Close Portal Button */}
             <button
+              type="button"
               onClick={onClose}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 hover:text-white text-xs font-bold transition-all shadow-sm cursor-pointer ml-1"
-              title="Close Portal"
+              aria-label="Close Portal"
+              className="p-2 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 hover:text-white transition-all shadow-sm cursor-pointer ml-1"
+              title="Close"
             >
-              <X className="w-3.5 h-3.5" />
-              <span>Cut</span>
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Main Body */}
         {!isLoggedIn ? (
-          /* Dynamic Login Screen */
-          <div className="flex-1 overflow-y-auto flex items-center justify-center p-6 bg-gradient-to-b from-[#050e1f] to-[#020713]">
-            <div className="w-full max-w-md bg-[#071328] border border-cyan-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+          /* Dynamic Login & Sign Up Screen */
+          <div className="flex-1 overflow-y-auto flex items-center justify-center p-4 sm:p-6 bg-gradient-to-b from-[#050e1f] to-[#020713]">
+            <div className="w-full max-w-lg bg-[#071328] border border-cyan-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
               <div className="text-center space-y-2">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-cyan-500 via-sky-500 to-blue-600 p-[2px] shadow-[0_0_25px_rgba(6,182,212,0.4)] flex items-center justify-center">
-                  <div className="w-full h-full bg-[#030914] rounded-[14px] flex items-center justify-center font-display font-extrabold text-cyan-400 text-2xl">
-                    S
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-cyan-500 via-blue-600 to-amber-400 p-[2px] shadow-[0_0_28px_rgba(6,182,212,0.5)] flex items-center justify-center">
+                  <div className="w-full h-full bg-[#030914] rounded-[14px] flex items-center justify-center p-1 overflow-hidden">
+                    <img
+                      src="/logo.png"
+                      alt="SkillAI Official Emblem"
+                      className="w-full h-full object-contain"
+                    />
                   </div>
                 </div>
-                <h3 className="text-2xl font-bold font-display text-white">
-                  SkillAI Student Portal Login
+                <h3 className="text-xl sm:text-2xl font-bold font-display text-white">
+                  {authMode === 'login'
+                    ? 'SkillAI Student Portal Sign In'
+                    : authMode === 'signup'
+                    ? 'New Student Sign Up'
+                    : 'Reset Forgotten Password'}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Enter your Student ID, Registered Email, or WhatsApp Number to access your live LMS.
+                  {authMode === 'login'
+                    ? 'Enter your approved Student ID, Email, or WhatsApp Number to access your LMS.'
+                    : authMode === 'signup'
+                    ? 'Register your student account. Admin approval ke baad aap Student Portal login kar sakein ge.'
+                    : 'Apni identity verify karke foran new password set karein ya Admin ko reset request bhejein.'}
                 </p>
               </div>
+
+              {/* Auth Mode Switcher: Sign In vs Sign Up */}
+              {authMode !== 'forgot' ? (
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#030914] border border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('login');
+                      setLoginError('');
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      authMode === 'login'
+                        ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Sign In</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('signup');
+                      setLoginError('');
+                      setLoginNotice('');
+                      setLoginSuccess('');
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      authMode === 'signup'
+                        ? 'bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 shadow-md'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>New Student Sign Up</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('login');
+                    setLoginError('');
+                    setLoginNotice('');
+                    setLoginSuccess('');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Sign In</span>
+                </button>
+              )}
+
+              {frozenNotice && (
+                <div className="p-3.5 rounded-xl bg-sky-950/70 border border-sky-400/50 text-xs text-sky-100 flex items-start gap-2.5 shadow-lg">
+                  <Snowflake className="w-4 h-4 shrink-0 mt-0.5 text-sky-300" />
+                  <div className="space-y-1">
+                    <span className="font-bold text-sky-300 block">
+                      Account Frozen ({frozenNotice.name} · {frozenNotice.studentId})
+                    </span>
+                    <p className="text-sky-100/90">
+                      Aap ka Student Portal account Admin ki taraf se temporarily freeze kar diya gaya hai.
+                    </p>
+                    <p className="text-amber-300 font-semibold">
+                      Reason: {frozenNotice.reason}
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      Account unfreeze karwane ke liye apni fee clear karein ya WhatsApp {INSTITUTE_INFO.phone} par rabta karein.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {loginNotice && (
+                <div className="p-3.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2.5">
+                  <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                  <div className="space-y-1">
+                    <span className="font-bold text-amber-300 block">Pending Admin Approval</span>
+                    <span>{loginNotice}</span>
+                  </div>
+                </div>
+              )}
+
+              {loginSuccess && (
+                <div className="p-3.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-xs text-emerald-200 flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                  <span>{loginSuccess}</span>
+                </div>
+              )}
 
               {loginError && (
                 <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-300 flex items-start gap-2">
@@ -385,95 +818,343 @@ export default function StudentPortal({
                 </div>
               )}
 
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Student ID, Email or WhatsApp *
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                    <input
-                      type="text"
-                      required
-                      value={loginQuery}
-                      onChange={(e) => setLoginQuery(e.target.value)}
-                      placeholder="e.g. SKL-2026-00125 or student@skillai.pk"
-                      className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
-                    />
-                  </div>
-                </div>
+              {authMode === 'login' && (
+                <>
+                  <form onSubmit={handleLoginSubmit} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Student ID, Email or WhatsApp *
+                      </label>
+                      <div className="relative">
+                        <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                        <input
+                          type="text"
+                          required
+                          value={loginQuery}
+                          onChange={(e) => setLoginQuery(e.target.value)}
+                          placeholder="e.g. SKL-2026-00125 or student@skillai.pk"
+                          className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
+                        />
+                      </div>
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Portal Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                    <input
-                      type="password"
-                      defaultValue="pass123"
-                      className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
-                    />
-                  </div>
-                </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-semibold text-slate-300">
+                          Portal Password *
+                        </label>
+                        <button
+                          type="button"
+                          onClick={openForgotPasswordMode}
+                          className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 hover:underline cursor-pointer"
+                        >
+                          Forgot Password?
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                        <input
+                          type="password"
+                          required
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder="Enter your portal password"
+                          className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
+                        />
+                      </div>
+                    </div>
 
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg hover:shadow-amber-400/30 transition-all cursor-pointer"
-                >
-                  Log In to Student Dashboard
-                </button>
-
-                {onOpenApplyModal && (
-                  <button
-                    type="button"
-                    onClick={onOpenApplyModal}
-                    className="w-full py-2.5 px-3 rounded-xl bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>New Student? Apply & Enroll Online</span>
-                  </button>
-                )}
-              </form>
-
-              {/* Instant One-Click Demo Switcher */}
-              <div className="pt-2 border-t border-slate-800 space-y-2">
-                <span className="text-[11px] font-semibold text-slate-400 block text-center uppercase tracking-wider">
-                  Quick Access Accounts ({allRegisteredStudents.length} Students Active):
-                </span>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                  {allRegisteredStudents.map((s, idx) => (
                     <button
-                      key={s.studentId}
-                      type="button"
-                      onClick={() => handleQuickStudentSwitch(s.studentId)}
-                      className="w-full p-2 rounded-xl bg-[#040e1e] hover:bg-cyan-950/40 border border-slate-800 hover:border-cyan-500/40 text-left transition-all flex items-center justify-between group"
+                      type="submit"
+                      disabled={isLoggingIn}
+                      className="w-full py-3 bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg hover:shadow-amber-400/30 transition-all cursor-pointer disabled:opacity-60"
                     >
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-cyan-600/30 text-cyan-300 font-bold text-[10px] flex items-center justify-center">
-                          {s.name.charAt(0)}
-                        </div>
+                      {isLoggingIn ? 'Verifying Credentials...' : 'Log In to Student Dashboard'}
+                    </button>
+
+                    {onOpenApplyModal && (
+                      <button
+                        type="button"
+                        onClick={onOpenApplyModal}
+                        className="w-full py-2.5 px-3 rounded-xl bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>Full Online Admission Form</span>
+                      </button>
+                    )}
+                  </form>
+
+                  <div className="pt-3 border-t border-slate-800/80 text-[11px] text-slate-400 flex items-start gap-2">
+                    <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                    <span>
+                      Private Account Access: Har student sirf apna approved Student ID / Email / WhatsApp aur password daal kar apna dashboard dekh sakta hai.
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {authMode === 'signup' && (
+                /* New Student Sign Up Form (Requires Admin Approval) */
+                <form onSubmit={handleSignUpSubmit} className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">Full Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={signUpForm.fullName}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, fullName: e.target.value })}
+                        placeholder="e.g. Ali Raza"
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">Father's Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={signUpForm.fatherName}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, fatherName: e.target.value })}
+                        placeholder="e.g. Muhammad Tariq"
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">WhatsApp Number *</label>
+                      <input
+                        type="tel"
+                        required
+                        value={signUpForm.whatsappNumber}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, whatsappNumber: e.target.value })}
+                        placeholder="0301-1234567"
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">Email Address *</label>
+                      <input
+                        type="email"
+                        required
+                        value={signUpForm.email}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, email: e.target.value })}
+                        placeholder="student@gmail.com"
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">Select Course *</label>
+                      <select
+                        value={signUpForm.course}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, course: e.target.value })}
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      >
+                        {availableCourses.map((c) => (
+                          <option key={c.id} value={c.title}>
+                            {c.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">Batch Timing *</label>
+                      <select
+                        value={signUpForm.timing}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, timing: e.target.value })}
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      >
+                        <option value="Morning (10:00 AM – 12:00 PM)">Morning (10:00 AM – 12:00 PM)</option>
+                        <option value="Evening (5:00 PM – 7:00 PM)">Evening (5:00 PM – 7:00 PM)</option>
+                        <option value="Night (7:30 PM – 9:30 PM)">Night (7:30 PM – 9:30 PM)</option>
+                        <option value="Weekend Special (Sat & Sun)">Weekend Special (Sat & Sun)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">City</label>
+                      <input
+                        type="text"
+                        value={signUpForm.city}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, city: e.target.value })}
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">Learning Mode</label>
+                      <select
+                        value={signUpForm.mode}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, mode: e.target.value })}
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      >
+                        <option value="Physical Campus (Nankana)">Physical Campus (Nankana)</option>
+                        <option value="Online Live (Zoom / Portal)">Online Live (Zoom / Portal)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-300 mb-1">Create Password *</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={signUpForm.password}
+                        onChange={(e) => setSignUpForm({ ...signUpForm, password: e.target.value })}
+                        placeholder="Min 6 chars (letters + numbers)"
+                        className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>Sign-up ke baad Admin ko request jayegi. Approval ke baad hi login active hoga.</span>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-3 bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 text-slate-950 font-bold text-xs rounded-xl shadow-lg hover:shadow-amber-400/30 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Submit Sign-Up for Admin Approval</span>
+                  </button>
+                </form>
+              )}
+
+              {authMode === 'forgot' && (
+                <div className="space-y-4 text-xs">
+                  {forgotStep === 'verify' ? (
+                    <>
+                      <form onSubmit={handleForgotVerifySubmit} className="space-y-3.5">
                         <div>
-                          <div className="text-xs font-semibold text-white group-hover:text-cyan-300 flex items-center gap-1.5">
-                            <span>{s.name}</span>
-                            {idx === 0 && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-normal">
-                                Active / Latest
-                              </span>
-                            )}
+                          <label className="block font-semibold text-slate-300 mb-1">
+                            Student ID, Email, or WhatsApp Number *
+                          </label>
+                          <div className="relative">
+                            <User className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                            <input
+                              type="text"
+                              required
+                              value={forgotIdentifier}
+                              onChange={(e) => setForgotIdentifier(e.target.value)}
+                              placeholder="e.g. SKL-2026-00125 or 0301-1234567"
+                              className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl pl-9 pr-3 py-2.5 text-white placeholder-slate-500 focus:outline-none"
+                            />
                           </div>
-                          <div className="text-[10px] text-slate-400 truncate max-w-[190px]">
-                            {s.enrolledCourse}
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">
+                            Identity Verification (Father's Name or Registered Email/WhatsApp) *
+                          </label>
+                          <div className="relative">
+                            <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                            <input
+                              type="text"
+                              required
+                              value={forgotVerifyFactor}
+                              onChange={(e) => setForgotVerifyFactor(e.target.value)}
+                              placeholder="Enter your Father's Name or alternate contact"
+                              className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl pl-9 pr-3 py-2.5 text-white placeholder-slate-500 focus:outline-none"
+                            />
                           </div>
+                          <span className="block text-[10px] text-slate-400 mt-1">
+                            Security check: Yeh detail aap ke admission record se match hogi.
+                          </span>
+                        </div>
+
+                        <button
+                          type="submit"
+                          className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold shadow-lg cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>Verify & Reset Password Instantly</span>
+                        </button>
+                      </form>
+
+                      <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                        <p className="text-[11px] text-slate-400">
+                          Agar verification details yaad nahi hain, to Admin ko password reset request bhej saktay hain:
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={handleRequestAdminReset}
+                            className="py-2 px-3 rounded-xl bg-amber-950/60 hover:bg-amber-900/60 border border-amber-500/40 text-amber-300 font-semibold cursor-pointer flex items-center justify-center gap-1.5"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Request Admin Reset</span>
+                          </button>
+                          <a
+                            href={`https://wa.me/923014870303?text=${encodeURIComponent(
+                              `Assalam o Alaikum Sir! Main apna SkillAI Student Portal password bhool gaya hoon.\nStudent ID / Info: ${forgotIdentifier || '(Please help check)'}\nPlease reset my portal password.`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="py-2 px-3 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/40 text-emerald-300 font-semibold flex items-center justify-center gap-1.5"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>WhatsApp Admin</span>
+                          </a>
                         </div>
                       </div>
-                      <span className="text-[10px] font-mono text-cyan-400 group-hover:translate-x-0.5 transition-transform">
-                        {s.studentId} →
-                      </span>
-                    </button>
-                  ))}
+                    </>
+                  ) : (
+                    <form onSubmit={handleForgotResetSubmit} className="space-y-3.5">
+                      {verifiedStudentForReset && (
+                        <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/35 text-emerald-200 flex items-center justify-between">
+                          <div>
+                            <span className="font-bold text-white block">{verifiedStudentForReset.name}</span>
+                            <span className="text-[10px] font-mono text-cyan-300">{verifiedStudentForReset.studentId}</span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                            Verified
+                          </span>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block font-semibold text-slate-300 mb-1">New Portal Password *</label>
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          value={forgotNewPassword}
+                          onChange={(e) => setForgotNewPassword(e.target.value)}
+                          placeholder="Min 6 chars (letters + numbers)"
+                          className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2.5 text-white focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-300 mb-1">Confirm New Password *</label>
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          value={forgotConfirmPassword}
+                          onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                          placeholder="Re-enter new password"
+                          className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2.5 text-white focus:outline-none"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-slate-950 font-bold shadow-lg cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Save New Password</span>
+                      </button>
+                    </form>
+                  )}
                 </div>
-              </div>
+              )}
             </div>
           </div>
         ) : (
@@ -505,9 +1186,9 @@ export default function StudentPortal({
                 {[
                   { id: 'dashboard', label: 'Dashboard', icon: Sliders },
                   { id: 'courses', label: 'My Courses', icon: BookOpen },
-                  { id: 'lectures', label: 'Class Recordings', icon: Video, badge: `${currentStudent.lectures.filter(l => l.status === 'Completed').length}/${currentStudent.lectures.length}` },
+                  { id: 'lectures', label: 'Class Recordings', icon: Video, badge: `${courseLectures.filter(l => l.status === 'Completed').length}/${courseLectures.length}` },
                   { id: 'schedule', label: 'Class Schedule', icon: Calendar },
-                  { id: 'assignments', label: 'Assignments', icon: FileText, badge: `${currentStudent.assignments.filter(a => a.status === 'Pending').length} Pending` },
+                  { id: 'assignments', label: 'Assignments', icon: FileText, badge: `${courseAssignments.filter(a => a.status === 'Pending').length} Pending` },
                   { id: 'projects', label: 'Practical Projects', icon: Wrench },
                   { id: 'progress', label: 'Learning Progress', icon: TrendingUp },
                   { id: 'attendance', label: 'Attendance', icon: Clock, badge: `${currentStudent.attendance.percentage}%` },
@@ -517,8 +1198,7 @@ export default function StudentPortal({
                   { id: 'support', label: 'Portal AI Support', icon: MessageSquare },
                   { id: 'announcements', label: 'Announcements', icon: AlertCircle },
                   { id: 'resources', label: 'Course Resources', icon: FolderDown },
-                  { id: 'roadmap', label: 'AI Learning Path', icon: Compass },
-                  { id: 'admin', label: 'Instructor / Admin Mode', icon: ShieldCheck }
+                  { id: 'roadmap', label: 'AI Learning Path', icon: Compass }
                 ].map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
@@ -551,8 +1231,17 @@ export default function StudentPortal({
               {/* Logout Button */}
               <div className="p-3 border-t border-slate-800">
                 <button
-                  onClick={() => setIsLoggedIn(false)}
-                  className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-rose-400 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                  onClick={() => {
+                    portalStore.signOutStudent();
+                    setIsLoggedIn(false);
+                    setAuthMode('login');
+                    setLoginPassword('');
+                    setLoginError('');
+                    setLoginNotice('');
+                    setLoginSuccess('');
+                    setFrozenNotice(null);
+                  }}
+                  className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-rose-400 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Log Out of Portal</span>
@@ -585,7 +1274,7 @@ export default function StudentPortal({
 
                     <div className="flex items-center gap-2">
                       <a
-                        href={currentStudent.nextClassLink}
+                        href={sanitizeExternalUrl(currentStudent.nextClassLink)}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-bold text-xs shadow-md hover:from-amber-300 hover:to-yellow-300 transition-all"
@@ -633,7 +1322,7 @@ export default function StudentPortal({
                         {currentStudent.progressPercent}%
                       </div>
                       <span className="text-[11px] text-slate-400">
-                        {currentStudent.lectures.filter(l => l.status === 'Completed').length} of {currentStudent.lectures.length} Lectures Completed
+                        {courseLectures.filter(l => l.status === 'Completed').length} of {courseLectures.length} Lectures Completed
                       </span>
                     </div>
                   </div>
@@ -701,7 +1390,7 @@ export default function StudentPortal({
                               <span className="text-[10px] text-slate-400">Instructor: {item.instructor}</span>
                             </div>
                             <a
-                              href={item.joinLink}
+                              href={sanitizeExternalUrl(item.joinLink)}
                               target="_blank"
                               rel="noreferrer"
                               className="px-3 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 font-semibold text-xs rounded-xl transition-colors"
@@ -726,7 +1415,12 @@ export default function StudentPortal({
                       </div>
 
                       <div className="space-y-2">
-                        {currentStudent.assignments.slice(0, 3).map((asg) => (
+                        {courseAssignments.length === 0 ? (
+                          <p className="text-xs text-slate-400 py-3">
+                            Abhi tak teacher ne aap ke batch ({currentStudent.enrolledCourse}) mein koi assignment upload nahi ki.
+                          </p>
+                        ) : (
+                          courseAssignments.slice(0, 3).map((asg) => (
                           <div key={asg.id} className="p-2.5 rounded-xl bg-[#030914] border border-slate-800 flex items-center justify-between text-xs">
                             <div className="overflow-hidden pr-2">
                               <span className="font-semibold text-white block truncate">{asg.title}</span>
@@ -742,7 +1436,8 @@ export default function StudentPortal({
                               {asg.status === 'Checked' ? `Checked (${asg.submission?.score || 'A+'})` : asg.status}
                             </span>
                           </div>
-                        ))}
+                          ))
+                        )}
                       </div>
                     </div>
                   </div>
@@ -817,7 +1512,10 @@ export default function StudentPortal({
                   <div className="pb-3 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h3 className="text-xl font-bold font-display text-white">Class Recordings & Lecture Notes</h3>
-                      <p className="text-xs text-slate-400">Stream recordings, download code templates, and mark lectures as completed.</p>
+                      <p className="text-xs text-slate-400">
+                        Sirf aap ke enrolled course ({currentStudent.enrolledCourse}
+                        {currentStudent.enrolledCourses?.[0]?.timing ? ` · ${currentStudent.enrolledCourses[0].timing}` : ''}) ke uploaded lectures show ho rahe hain.
+                      </p>
                     </div>
                     <div className="text-xs font-mono text-cyan-300 px-3 py-1 rounded-xl bg-cyan-950/60 border border-cyan-500/30">
                       Overall Progress: {currentStudent.progressPercent}%
@@ -836,6 +1534,17 @@ export default function StudentPortal({
                           <span className="text-xs uppercase font-mono tracking-widest text-cyan-400">{playingVideo.week}</span>
                           <h4 className="text-base sm:text-lg font-bold text-white max-w-lg mt-1">{playingVideo.title}</h4>
                           <span className="text-[11px] text-slate-400 mt-1">High-Definition Lecture Stream · SkillAI Secure CDN</span>
+                          {playingVideo.videoUrl && (
+                            <a
+                              href={sanitizeExternalUrl(playingVideo.videoUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-lg"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>Open Uploaded Recording Link</span>
+                            </a>
+                          )}
                         </div>
                       </div>
 
@@ -852,8 +1561,17 @@ export default function StudentPortal({
                   )}
 
                   {/* Lectures List grouped by week */}
+                  {courseLectures.length === 0 ? (
+                    <div className="p-8 rounded-2xl bg-[#071328] border border-cyan-500/20 text-center space-y-2">
+                      <p className="text-sm font-bold text-white">No Lectures Uploaded Yet</p>
+                      <p className="text-xs text-slate-400">
+                        Abhi tak aap ke course aur batch ({currentStudent.enrolledCourse}
+                        {currentStudent.enrolledCourses?.[0]?.timing ? ` · ${currentStudent.enrolledCourses[0].timing}` : ''}) mein teacher ne koi lecture recording upload nahi ki. Jab instructor lecture upload karega to woh sirf isi group mein show hoga.
+                      </p>
+                    </div>
+                  ) : (
                   <div className="space-y-3">
-                    {currentStudent.lectures.map((lec) => (
+                    {courseLectures.map((lec) => (
                       <div
                         key={lec.id}
                         className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
@@ -865,10 +1583,15 @@ export default function StudentPortal({
                         }`}
                       >
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-cyan-300 font-bold">
                               {lec.weekLabel}
                             </span>
+                            {lec.batchTiming && lec.batchTiming !== 'All Batches' && (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-950/50 text-amber-300 border border-amber-500/30">
+                                {lec.batchTiming}
+                              </span>
+                            )}
                             <span className="text-xs text-slate-400">{lec.duration}</span>
                             {lec.status === 'Completed' && (
                               <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-semibold">
@@ -886,7 +1609,7 @@ export default function StudentPortal({
 
                         <div className="flex items-center gap-2 shrink-0">
                           <button
-                            onClick={() => setPlayingVideo({ title: lec.title, week: lec.weekLabel })}
+                            onClick={() => setPlayingVideo({ title: lec.title, week: lec.weekLabel, videoUrl: lec.videoUrl })}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-semibold transition-colors"
                           >
                             <Play className="w-3.5 h-3.5" />
@@ -909,6 +1632,7 @@ export default function StudentPortal({
                       </div>
                     ))}
                   </div>
+                  )}
                 </div>
               )}
 
@@ -946,7 +1670,7 @@ export default function StudentPortal({
                             </td>
                             <td className="p-3.5 text-right">
                               <a
-                                href={item.joinLink}
+                                href={sanitizeExternalUrl(item.joinLink)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-cyan-500 text-slate-950 font-bold hover:bg-cyan-400 transition-colors"
@@ -966,22 +1690,43 @@ export default function StudentPortal({
               {/* TAB 5: 📝 ASSIGNMENTS */}
               {activeTab === 'assignments' && (
                 <div className="space-y-6">
-                  <div className="pb-3 border-b border-slate-800 flex justify-between items-center">
+                  <div className="pb-3 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-xl font-bold font-display text-white">Student Assignments</h3>
-                      <p className="text-xs text-slate-400">Submit your GitHub code, live demo link, or comments for tutor grading.</p>
+                      <h3 className="text-xl font-bold font-display text-white">
+                        {currentStudent.enrolledCourse} — Assignments
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Sirf aap ke enrolled course ({currentStudent.enrolledCourse}
+                        {currentStudent.enrolledCourses?.[0]?.timing ? ` · ${currentStudent.enrolledCourses[0].timing}` : ''}) ki assignments show ho rahi hain.
+                      </p>
                     </div>
                   </div>
 
+                  {courseAssignments.length === 0 ? (
+                    <div className="p-8 rounded-2xl bg-[#071328] border border-cyan-500/20 text-center space-y-2">
+                      <p className="text-sm font-bold text-white">No Assignments Uploaded Yet</p>
+                      <p className="text-xs text-slate-400">
+                        Abhi tak aap ke course aur batch ({currentStudent.enrolledCourse}
+                        {currentStudent.enrolledCourses?.[0]?.timing ? ` · ${currentStudent.enrolledCourses[0].timing}` : ''}) mein teacher ne koi assignment upload nahi ki. Jab instructor assignment post karega to woh sirf isi group mein show hogi.
+                      </p>
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {currentStudent.assignments.map((asg) => (
+                    {courseAssignments.map((asg) => (
                       <div key={asg.id} className="p-5 rounded-2xl bg-[#071328] border border-cyan-500/20 flex flex-col justify-between space-y-4">
                         <div className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-slate-900 text-cyan-300 border border-slate-700">
-                              {asg.topic}
-                            </span>
-                            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-slate-900 text-cyan-300 border border-slate-700">
+                                {asg.topic || currentStudent.enrolledCourse}
+                              </span>
+                              {asg.batchTiming && asg.batchTiming !== 'All Batches' && (
+                                <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-amber-950/50 text-amber-300 border border-amber-500/30">
+                                  {asg.batchTiming}
+                                </span>
+                              )}
+                            </div>
+                            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full shrink-0 ${
                               asg.status === 'Checked'
                                 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                                 : asg.status === 'Submitted'
@@ -1007,7 +1752,7 @@ export default function StudentPortal({
                               )}
                             </div>
                             {asg.submission.githubLink && (
-                              <a href={asg.submission.githubLink} target="_blank" rel="noreferrer" className="text-cyan-400 hover:underline block truncate">
+                              <a href={sanitizeExternalUrl(asg.submission.githubLink)} target="_blank" rel="noreferrer" className="text-cyan-400 hover:underline block truncate">
                                 GitHub: {asg.submission.githubLink}
                               </a>
                             )}
@@ -1036,6 +1781,7 @@ export default function StudentPortal({
                       </div>
                     ))}
                   </div>
+                  )}
                 </div>
               )}
 
@@ -1045,34 +1791,53 @@ export default function StudentPortal({
                   <div className="pb-3 border-b border-slate-800 flex justify-between items-center">
                     <div>
                       <h3 className="text-xl font-bold font-display text-white">Course Practical Projects</h3>
-                      <p className="text-xs text-slate-400">Build portfolio-grade software to showcase to remote freelance clients.</p>
+                      <p className="text-xs text-slate-400">
+                        Sirf aap ke enrolled course ({currentStudent.enrolledCourse}
+                        {currentStudent.enrolledCourses?.[0]?.timing ? ` · ${currentStudent.enrolledCourses[0].timing}` : ''}) ke practical projects show ho rahe hain.
+                      </p>
                     </div>
                   </div>
 
+                  {courseProjects.length === 0 ? (
+                    <div className="p-8 rounded-2xl bg-[#071328] border border-cyan-500/20 text-center space-y-2">
+                      <p className="text-sm font-bold text-white">No Practical Projects Assigned Yet</p>
+                      <p className="text-xs text-slate-400">
+                        Abhi tak aap ke course aur batch ({currentStudent.enrolledCourse}
+                        {currentStudent.enrolledCourses?.[0]?.timing ? ` · ${currentStudent.enrolledCourses[0].timing}` : ''}) ke liye teacher ne koi practical project assign nahi kiya.
+                      </p>
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {currentStudent.projects.map((proj) => (
+                    {courseProjects.map((proj) => (
                       <div key={proj.id} className="p-5 rounded-2xl bg-[#071328] border border-cyan-500/20 flex flex-col justify-between space-y-4">
                         <div className="space-y-2">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${
-                            proj.status === 'Completed'
-                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                              : proj.status === 'In Progress'
-                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
-                              : 'bg-slate-800 text-slate-400'
-                          }`}>
-                            {proj.status}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${
+                              proj.status === 'Completed'
+                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                : proj.status === 'In Progress'
+                                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                                : 'bg-slate-800 text-slate-400'
+                            }`}>
+                              {proj.status}
+                            </span>
+                            {proj.batchTiming && proj.batchTiming !== 'All Batches' && (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-950/50 text-amber-300 border border-amber-500/30">
+                                {proj.batchTiming}
+                              </span>
+                            )}
+                          </div>
                           <h4 className="text-sm font-bold text-white">{proj.title}</h4>
                           <p className="text-xs text-slate-300 leading-relaxed">{proj.description}</p>
                         </div>
 
                         {proj.githubUrl && (
                           <div className="text-[11px] text-cyan-400 space-y-1 pt-2 border-t border-slate-800">
-                            <a href={proj.githubUrl} target="_blank" rel="noreferrer" className="block truncate hover:underline">
+                            <a href={sanitizeExternalUrl(proj.githubUrl)} target="_blank" rel="noreferrer" className="block truncate hover:underline">
                               Code: {proj.githubUrl}
                             </a>
                             {proj.liveDemoUrl && (
-                              <a href={proj.liveDemoUrl} target="_blank" rel="noreferrer" className="block truncate hover:underline text-emerald-400">
+                              <a href={sanitizeExternalUrl(proj.liveDemoUrl)} target="_blank" rel="noreferrer" className="block truncate hover:underline text-emerald-400">
                                 Live Demo: {proj.liveDemoUrl}
                               </a>
                             )}
@@ -1093,6 +1858,7 @@ export default function StudentPortal({
                       </div>
                     ))}
                   </div>
+                  )}
                 </div>
               )}
 
@@ -1113,21 +1879,21 @@ export default function StudentPortal({
                     <div className="p-4 rounded-2xl bg-[#071328] border border-cyan-500/20">
                       <span className="text-xs text-slate-400 block mb-1">Modules Done</span>
                       <span className="text-3xl font-extrabold text-white font-display">
-                        {currentStudent.lectures.filter(l => l.status === 'Completed').length} / {currentStudent.lectures.length}
+                        {courseLectures.filter(l => l.status === 'Completed').length} / {courseLectures.length}
                       </span>
                     </div>
 
                     <div className="p-4 rounded-2xl bg-[#071328] border border-cyan-500/20">
                       <span className="text-xs text-slate-400 block mb-1">Assignments</span>
                       <span className="text-3xl font-extrabold text-emerald-400 font-display">
-                        {currentStudent.assignments.filter(a => a.status === 'Checked' || a.status === 'Submitted').length} / {currentStudent.assignments.length}
+                        {courseAssignments.filter(a => a.status === 'Checked' || a.status === 'Submitted').length} / {courseAssignments.length}
                       </span>
                     </div>
 
                     <div className="p-4 rounded-2xl bg-[#071328] border border-cyan-500/20">
                       <span className="text-xs text-slate-400 block mb-1">Projects Built</span>
                       <span className="text-3xl font-extrabold text-amber-400 font-display">
-                        {currentStudent.projects.filter(p => p.status === 'Completed').length} / {currentStudent.projects.length}
+                        {courseProjects.filter(p => p.status === 'Completed').length} / {courseProjects.length}
                       </span>
                     </div>
                   </div>
@@ -1411,14 +2177,72 @@ export default function StudentPortal({
                       </div>
                     </div>
 
-                    <div className="pt-2">
+                    <div className="pt-2 flex items-center gap-3">
                       <button
                         type="submit"
-                        className="px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-md transition-all"
+                        className="px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer"
                       >
                         Save Profile Changes
                       </button>
+                      {profileSavedToast && (
+                        <span className="text-xs text-emerald-400 font-semibold">Profile saved!</span>
+                      )}
                     </div>
+                  </form>
+
+                  {/* Change Portal Password Section */}
+                  <form onSubmit={handleChangeOwnPassword} className="p-6 rounded-3xl bg-[#071328] border border-amber-500/20 space-y-4 max-w-2xl">
+                    <div>
+                      <h4 className="text-base font-bold font-display text-white flex items-center gap-2">
+                        <KeyRound className="w-4 h-4 text-amber-400" />
+                        <span>Change Portal Password</span>
+                      </h4>
+                      <p className="text-xs text-slate-400">Apna portal login password yahan se update karein.</p>
+                    </div>
+
+                    {passwordUpdateMessage && (
+                      <div className={`p-3 rounded-xl text-xs border ${
+                        passwordUpdateMessage.type === 'ok'
+                          ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
+                          : 'bg-rose-950/50 border-rose-500/40 text-rose-300'
+                      }`}>
+                        {passwordUpdateMessage.text}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                      <div>
+                        <label className="block text-slate-300 mb-1 font-semibold">New Password *</label>
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          value={newPortalPassword}
+                          onChange={(e) => setNewPortalPassword(e.target.value)}
+                          placeholder="Min 6 chars (letters + numbers)"
+                          className="w-full bg-[#030914] border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300 mb-1 font-semibold">Confirm New Password *</label>
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          value={confirmPortalPassword}
+                          onChange={(e) => setConfirmPortalPassword(e.target.value)}
+                          placeholder="Re-enter password"
+                          className="w-full bg-[#030914] border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-white focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer"
+                    >
+                      Update Portal Password
+                    </button>
                   </form>
                 </div>
               )}
@@ -1517,26 +2341,66 @@ export default function StudentPortal({
                 <div className="space-y-4">
                   <div className="pb-3 border-b border-slate-800">
                     <h3 className="text-xl font-bold font-display text-white">Course Resources & Cheatsheets</h3>
-                    <p className="text-xs text-slate-400">Official lecture notes, datasets, and n8n workflow presets.</p>
+                    <p className="text-xs text-slate-400">
+                      Sirf aap ke enrolled course ({currentStudent.enrolledCourse}
+                      {currentStudent.enrolledCourses?.[0]?.timing ? ` · ${currentStudent.enrolledCourses[0].timing}` : ''}) ke official resources show ho rahe hain.
+                    </p>
                   </div>
 
+                  {resourceToast && (
+                    <div className="p-3 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 text-xs flex items-center justify-between gap-2">
+                      <span>Opening resource: <strong>{resourceToast}</strong></span>
+                      <button
+                        type="button"
+                        onClick={() => setResourceToast(null)}
+                        className="text-emerald-300 hover:text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+
+                  {courseResources.length === 0 ? (
+                    <div className="p-8 rounded-2xl bg-[#071328] border border-cyan-500/20 text-center space-y-2">
+                      <p className="text-sm font-bold text-white">No Course Resources Uploaded Yet</p>
+                      <p className="text-xs text-slate-400">
+                        Abhi tak teacher ne aap ke course aur batch ({currentStudent.enrolledCourse}
+                        {currentStudent.enrolledCourses?.[0]?.timing ? ` · ${currentStudent.enrolledCourses[0].timing}` : ''}) ke liye koi file ya link upload nahi kiya.
+                      </p>
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {currentStudent.resources.map((res) => (
-                      <div key={res.id} className="p-4 rounded-2xl bg-[#071328] border border-slate-800 flex items-center justify-between">
+                    {courseResources.map((res) => (
+                      <div key={res.id} className="p-4 rounded-2xl bg-[#071328] border border-slate-800 flex items-center justify-between gap-3">
                         <div>
-                          <span className="text-[10px] font-mono text-cyan-400 uppercase">{res.category}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-mono text-cyan-400 uppercase">{res.category}</span>
+                            {res.batchTiming && res.batchTiming !== 'All Batches' && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-950/50 text-amber-300 border border-amber-500/30">
+                                {res.batchTiming}
+                              </span>
+                            )}
+                          </div>
                           <h4 className="text-xs font-bold text-white mt-0.5">{res.title}</h4>
                           {res.size && <span className="text-[10px] text-slate-400 font-mono">{res.size}</span>}
                         </div>
-                        <button
-                          onClick={() => alert(`Downloading ${res.title}...`)}
-                          className="p-2 rounded-xl bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 transition-colors"
+                        <a
+                          href={sanitizeExternalUrl(res.downloadUrl || '')}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={() => {
+                            setResourceToast(res.title);
+                            window.setTimeout(() => setResourceToast(null), 3500);
+                          }}
+                          className="p-2 rounded-xl bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 transition-colors cursor-pointer shrink-0"
+                          title={`Open ${res.title}`}
                         >
                           <FolderDown className="w-4 h-4" />
-                        </button>
+                        </a>
                       </div>
                     ))}
                   </div>
+                  )}
                 </div>
               )}
 
@@ -1577,80 +2441,6 @@ export default function StudentPortal({
                 </div>
               )}
 
-              {/* TAB 17: 👨💼 INSTRUCTOR / ADMIN PANEL MODE */}
-              {activeTab === 'admin' && (
-                <div className="space-y-6">
-                  <div className="pb-3 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <h3 className="text-xl font-bold font-display text-white">Instructor & Admin Control Center</h3>
-                      <p className="text-xs text-slate-400">Instructor: Zeeshan Abdul Jabbar · Manage all registered and website-enrolled students.</p>
-                    </div>
-
-                    {onOpenAdminDashboard && (
-                      <button
-                        onClick={onOpenAdminDashboard}
-                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-slate-950 font-extrabold text-xs shadow-[0_0_20px_rgba(251,191,36,0.35)] flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
-                      >
-                        <ShieldCheck className="w-4 h-4 text-slate-950" />
-                        <span>Open Full Admin Dashboard</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Student Registry Table */}
-                  <div className="overflow-x-auto rounded-2xl border border-slate-800">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-[#030914] text-slate-400 font-mono uppercase text-[10px] border-b border-slate-800">
-                        <tr>
-                          <th className="p-3">ID</th>
-                          <th className="p-3">Student Name</th>
-                          <th className="p-3">WhatsApp</th>
-                          <th className="p-3">Enrolled Course</th>
-                          <th className="p-3">Progress</th>
-                          <th className="p-3">Fee Status</th>
-                          <th className="p-3 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800 bg-[#061224]">
-                        {allRegisteredStudents.map((s) => (
-                          <tr key={s.studentId} className="hover:bg-[#08172e]">
-                            <td className="p-3 font-mono font-bold text-cyan-300">{s.studentId}</td>
-                            <td className="p-3 font-bold text-white">{s.name}</td>
-                            <td className="p-3 text-slate-300 font-mono">{s.whatsapp}</td>
-                            <td className="p-3 text-cyan-300">{s.enrolledCourse}</td>
-                            <td className="p-3 font-mono">{s.progressPercent}%</td>
-                            <td className="p-3">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                s.feeStatus === 'Paid' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'
-                              }`}>
-                                {s.feeStatus}
-                              </span>
-                            </td>
-                            <td className="p-3 text-right space-x-2">
-                              <button
-                                onClick={() => handleQuickStudentSwitch(s.studentId)}
-                                className="px-2.5 py-1 rounded-lg bg-cyan-500 text-slate-950 font-bold text-[11px]"
-                              >
-                                View Portal
-                              </button>
-                              <button
-                                onClick={() => {
-                                  portalStore.adminIssueCertificate(s.studentId, s.enrolledCourse, 'A+ (Distinction)');
-                                  refreshStudentState();
-                                  alert(`Certificate issued for ${s.name}!`);
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px]"
-                              >
-                                Issue Cert
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
             </main>
           </div>
         )}
@@ -1828,8 +2618,8 @@ export default function StudentPortal({
                     className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-white focus:outline-none"
                   >
                     <option value="JazzCash">JazzCash (0301-4870303)</option>
-                    <option value="EasyPaisa">EasyPaisa (0301-4870303)</option>
-                    <option value="Meezan Bank">Meezan Bank (0281-0105678942)</option>
+                    <option value="EasyPaisa">EasyPaisa (0313 4098664)</option>
+                    <option value="UBL Bank">UBL Bank (0034361804723)</option>
                   </select>
                 </div>
 

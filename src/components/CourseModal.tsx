@@ -1,6 +1,7 @@
 import { X, Clock, Award, CheckCircle2, BookOpen, Sparkles, ArrowRight, MessageCircle, Wrench } from 'lucide-react';
 import { Course } from '../types';
-import { INSTITUTE_INFO } from '../data/instituteData';
+import { DECEMBER_SPECIAL_PROGRAM } from '../data/instituteData';
+import DecemberCountdown from './DecemberCountdown';
 
 interface CourseModalProps {
   course: Course | null;
@@ -43,6 +44,13 @@ export default function CourseModal({ course, onClose, onEnroll }: CourseModalPr
             {course.tagline}
           </p>
         </div>
+
+        {(course.id === DECEMBER_SPECIAL_PROGRAM.courseId ||
+          course.title === DECEMBER_SPECIAL_PROGRAM.title) && (
+          <div className="mt-5">
+            <DecemberCountdown variant="modal" />
+          </div>
+        )}
 
         {/* Quick Meta Grid */}
         <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-2xl bg-[#030914] border border-cyan-500/15 text-xs">

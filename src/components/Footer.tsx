@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { 
   MapPin, 
   Phone, 
@@ -13,6 +14,9 @@ import {
   UserCheck
 } from 'lucide-react';
 import { INSTITUTE_INFO } from '../data/instituteData';
+import { adminStore } from '../services/adminStore';
+import { Course } from '../types';
+import { SkillAILogo } from './SkillAILogo';
 
 interface FooterProps {
   onOpenApplyModal: () => void;
@@ -22,11 +26,21 @@ interface FooterProps {
 }
 
 export default function Footer({
-  onOpenApplyModal,
   onOpenStudentPortal,
   onOpenAdminDashboard,
   onSelectCourse
 }: FooterProps) {
+  const [courses, setCourses] = useState<Course[]>(() => adminStore.getCourses());
+
+  useEffect(() => {
+    const sync = () => setCourses(adminStore.getCourses());
+    window.addEventListener('skillai_data_updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('skillai_data_updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -37,21 +51,7 @@ export default function Footer({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 pb-12 border-b border-slate-800/80">
           {/* Brand Info */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-600 to-blue-600 p-[2px] shadow-[0_0_15px_rgba(6,182,212,0.4)]">
-                <div className="w-full h-full bg-[#030914] rounded-[10px] flex items-center justify-center font-display font-extrabold text-cyan-400 text-xl">
-                  S
-                </div>
-              </div>
-              <div>
-                <span className="font-extrabold text-lg text-white font-display">
-                  SKILL<span className="text-cyan-400">AI</span>
-                </span>
-                <span className="block text-[9px] uppercase tracking-widest text-cyan-300 font-semibold -mt-1">
-                  Tech Institute Nankana
-                </span>
-              </div>
-            </div>
+            <SkillAILogo size="md" />
 
             <p className="text-xs text-slate-400 font-medium tracking-wide">
               {INSTITUTE_INFO.tagline}
@@ -127,10 +127,19 @@ export default function Footer({
                 <a href="#courses" className="hover:text-cyan-400 transition-colors">Courses Catalog</a>
               </li>
               <li>
+                <a href="#services" className="hover:text-cyan-400 transition-colors">Business & AI Services</a>
+              </li>
+              <li>
                 <a href="#projects" className="hover:text-cyan-400 transition-colors">Student Portfolio</a>
               </li>
               <li>
+                <a href="#task-videos" className="hover:text-cyan-400 transition-colors">Student Task Videos</a>
+              </li>
+              <li>
                 <a href="#fees" className="hover:text-cyan-400 transition-colors">Fees & Payments</a>
+              </li>
+              <li>
+                <a href="#faq" className="hover:text-cyan-400 transition-colors">FAQs & Campus Info</a>
               </li>
               <li>
                 <a href="#verify-cert" className="hover:text-cyan-400 transition-colors flex items-center gap-1">
@@ -167,34 +176,19 @@ export default function Footer({
               Key Programs
             </h4>
             <ul className="space-y-2 text-xs">
-              <li>
-                <button onClick={() => onSelectCourse('agentic-ai-automation')} className="hover:text-cyan-400 transition-colors text-left">
-                  Agentic AI & Automation
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onSelectCourse('ai-chatbot-voice')} className="hover:text-cyan-400 transition-colors text-left">
-                  AI Chatbots & Voice Bots
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onSelectCourse('fullstack-web')} className="hover:text-cyan-400 transition-colors text-left">
-                  Full Stack MERN Web
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onSelectCourse('python-programming')} className="hover:text-cyan-400 transition-colors text-left">
-                  Python Programming
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onSelectCourse('data-analytics')} className="hover:text-cyan-400 transition-colors text-left">
-                  Power BI Data Analytics
-                </button>
-              </li>
+              {courses.slice(0, 5).map((course) => (
+                <li key={course.id}>
+                  <button
+                    onClick={() => onSelectCourse(course.id)}
+                    className="hover:text-cyan-400 transition-colors text-left"
+                  >
+                    {course.title}
+                  </button>
+                </li>
+              ))}
               <li>
                 <a href="#courses" className="text-cyan-400 font-semibold hover:underline">
-                  All 13+ Courses →
+                  All {courses.length} Courses →
                 </a>
               </li>
             </ul>
@@ -209,7 +203,7 @@ export default function Footer({
             <div className="space-y-2.5 text-xs text-slate-300">
               <div className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-                <span>{INSTITUTE_INFO.address}</span>
+                <address className="not-italic">{INSTITUTE_INFO.address}</address>
               </div>
               <div className="flex items-center gap-2.5">
                 <Phone className="w-4 h-4 text-cyan-400 shrink-0" />

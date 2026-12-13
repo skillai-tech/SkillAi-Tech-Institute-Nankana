@@ -31,15 +31,14 @@ export const INSTITUTE_INFO = {
     },
     easypaisa: {
       accountTitle: 'Zeeshan Abdul Jabbar',
-      accountNumber: '0301-4870303',
+      accountNumber: '0313 4098664',
       bankName: 'Telenor Microfinance Bank / EasyPaisa'
     },
     bankTransfer: {
-      bankName: 'Meezan Bank Limited',
-      accountTitle: 'SkillAI Tech Institute / Zeeshan Abdul Jabbar',
-      accountNumber: '0281-0105678942',
-      iban: 'PK52MEZN0002810105678942',
-      branch: 'Nankana Sahib Branch'
+      bankName: 'UBL Bank',
+      accountTitle: 'ZEESHAN ABDUL JABBAR',
+      accountNumber: '0034361804723',
+      iban: ''
     }
   }
 };
@@ -201,8 +200,8 @@ export const COURSES: Course[] = [
     duration: '3 Months',
     level: 'Intermediate → Advanced',
     mode: 'Online + Physical',
-    fee: 'PKR 14,000 / month',
-    feePKR: 14000,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 35,
     practicalPercentage: 65,
     iconName: 'Cpu',
@@ -240,8 +239,8 @@ export const COURSES: Course[] = [
     duration: '3 Months',
     level: 'Intermediate → Advanced',
     mode: 'Online + Physical',
-    fee: 'PKR 16,000 / month',
-    feePKR: 16000,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 40,
     practicalPercentage: 60,
     iconName: 'Brain',
@@ -271,6 +270,91 @@ export const COURSES: Course[] = [
       }
     ]
   },
+  {
+    id: 'ai-automation-agentic-engineering-dec2026',
+    title: 'AI Automation & Agentic AI Engineering',
+    tagline: 'December Special 2026 · 30-Day Intensive Program (20 Classes | 4 Weeks)',
+    description:
+      'Become an AI Automation Developer and Agentic AI Systems Builder in 30 days. 20 intensive classes (5 days/week, 2 hours daily) with 80% live practical training covering n8n workflows, intelligent AI agents, RAG chatbots, ElevenLabs & Vapi voice agents, WhatsApp Cloud API, and real business deployments.',
+    duration: '30 Days (4 Weeks · 20 Classes)',
+    level: 'Beginner to Advanced',
+    mode: 'Online + Physical',
+    fee: 'PKR 10,000',
+    feePKR: 10000,
+    theoryPercentage: 20,
+    practicalPercentage: 80,
+    iconName: 'Bot',
+    category: 'ai',
+    categoryLabel: 'December Special 2026',
+    color: 'from-amber-400 to-cyan-500',
+    popular: true,
+    prerequisites: 'No prior coding required — Beginner to Advanced guided progression.',
+    certification: 'Certificate of Completion — AI Automation & Agentic AI Engineering (SkillAI)',
+    skillsList: [
+      'n8n',
+      'OpenAI',
+      'Claude',
+      'Gemini',
+      'APIs',
+      'Supabase',
+      'RAG',
+      'ElevenLabs',
+      'Vapi',
+      'WhatsApp Cloud API',
+      'AI Agents & Tool Calling',
+      'GitHub Portfolio'
+    ],
+    realProjects: [
+      'AI Clinic Receptionist',
+      'AI Hotel Receptionist',
+      'WhatsApp AI Assistant',
+      'AI Voice Customer Support Agent',
+      'E-commerce Automation System',
+      'Personal Multi-Agent AI Assistant'
+    ],
+    syllabus: [
+      {
+        week: 'Week 1 (5 Classes)',
+        title: 'AI Foundations & Automation with n8n',
+        topics: [
+          'AI fundamentals & practical engineering mindset',
+          'REST APIs, JSON & Webhooks integration',
+          'n8n setup & node-based workflow automation',
+          'Live practical workflows & daily homework tasks'
+        ]
+      },
+      {
+        week: 'Week 2 (5 Classes)',
+        title: 'Intelligent AI Agents & Tool Calling',
+        topics: [
+          'LLMs & structured engineering prompts',
+          'AI agents, function/tool calling & memory',
+          'Multi-agent systems & task coordination',
+          'Building autonomous reasoning workflows'
+        ]
+      },
+      {
+        week: 'Week 3 (5 Classes)',
+        title: 'RAG, Chatbots & AI Voice Agents',
+        topics: [
+          'Knowledge bases, embeddings & Supabase vectors',
+          'Custom RAG AI chatbots for business documents',
+          'AI Voice Agents with ElevenLabs & Vapi',
+          'Voice & chat support agent testing'
+        ]
+      },
+      {
+        week: 'Week 4 (5 Classes)',
+        title: 'Business Automation & Real-World Projects',
+        topics: [
+          'WhatsApp Cloud API business assistants',
+          'End-to-end Clinic, Hotel & E-commerce systems',
+          'Production deployment & GitHub portfolio setup',
+          'Final Capstone Project & live evaluation'
+        ]
+      }
+    ]
+  },
 
   // Development
   {
@@ -281,8 +365,8 @@ export const COURSES: Course[] = [
     duration: '6 Months',
     level: 'Beginner → Advanced',
     mode: 'Online + Physical',
-    fee: 'PKR 12,000 / month',
-    feePKR: 12000,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 20,
     practicalPercentage: 80,
     iconName: 'Layers',
@@ -320,8 +404,8 @@ export const COURSES: Course[] = [
     duration: '4 Months',
     level: 'Beginner → Intermediate',
     mode: 'Online + Physical',
-    fee: 'PKR 10,000 / month',
-    feePKR: 10000,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 25,
     practicalPercentage: 75,
     iconName: 'Smartphone',
@@ -359,8 +443,8 @@ export const COURSES: Course[] = [
     duration: '4 Months',
     level: 'Intermediate → Advanced',
     mode: 'Online + Physical',
-    fee: 'PKR 11,000 / month',
-    feePKR: 11000,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 20,
     practicalPercentage: 80,
     iconName: 'Globe',
@@ -395,8 +479,8 @@ export const COURSES: Course[] = [
     duration: '3 Months',
     level: 'Beginner → Intermediate',
     mode: 'Online + Physical',
-    fee: 'PKR 9,500 / month',
-    feePKR: 9500,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 20,
     practicalPercentage: 80,
     iconName: 'BarChart3',
@@ -434,8 +518,8 @@ export const COURSES: Course[] = [
     duration: '4 Months',
     level: 'Intermediate → Advanced',
     mode: 'Online + Physical',
-    fee: 'PKR 14,000 / month',
-    feePKR: 14000,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 30,
     practicalPercentage: 70,
     iconName: 'Database',
@@ -470,8 +554,8 @@ export const COURSES: Course[] = [
     duration: '2 Months',
     level: 'Beginner → Intermediate',
     mode: 'Online + Physical',
-    fee: 'PKR 8,000 / month',
-    feePKR: 8000,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 20,
     practicalPercentage: 80,
     iconName: 'Share2',
@@ -504,8 +588,8 @@ export const COURSES: Course[] = [
     duration: '2 Months',
     level: 'Beginner → Intermediate',
     mode: 'Online + Physical',
-    fee: 'PKR 8,500 / month',
-    feePKR: 8500,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 20,
     practicalPercentage: 80,
     iconName: 'Video',
@@ -534,12 +618,12 @@ export const COURSES: Course[] = [
     id: 'ai-for-everyone',
     title: 'AI for Everyone & Office Productivity',
     tagline: '10x Your Productivity at Work and Study with AI',
-    description: 'A 1-month crash course for students, office workers, teachers, and business owners to master modern AI tools for daily tasks.',
-    duration: '1 Month',
+    description: 'A 3-month practical program for students, office workers, teachers, and business owners to master modern AI tools for daily tasks.',
+    duration: '3 Months',
     level: 'Absolute Beginner',
     mode: 'Online + Physical',
-    fee: 'PKR 6,000 Total',
-    feePKR: 6000,
+    fee: 'PKR 5,000 / month',
+    feePKR: 5000,
     theoryPercentage: 15,
     practicalPercentage: 85,
     iconName: 'Sparkles',
@@ -553,14 +637,19 @@ export const COURSES: Course[] = [
     realProjects: ['Complete Professional Business Presentation in 10 mins', 'Automated Daily Email & Report Workflow', 'Personal Study Revision Bot'],
     syllabus: [
       {
-        week: 'Week 1-2',
+        week: 'Month 1',
         title: 'Daily Productivity & Document Mastery',
         topics: ['ChatGPT, Gemini, and Claude for drafting letters', 'Summarizing 50-page PDFs in seconds', 'Writing formulas in Excel with AI', 'Creating PowerPoint decks in Gamma']
       },
       {
-        week: 'Week 3-4',
-        title: 'Visuals, Audio & Workflow Shortcuts',
-        topics: ['Generating business images with Midjourney/Ideogram', 'AI voice cloning and meeting transcription', 'Automating simple tasks with Zapier', 'Best practices for safe AI usage']
+        week: 'Month 2',
+        title: 'Visuals, Audio & Office Data Tools',
+        topics: ['Generating business images with Midjourney/Ideogram', 'AI voice cloning and meeting transcription', 'Excel dashboards, reports & automated sheets', 'Canva Magic Studio for social & business visuals']
+      },
+      {
+        week: 'Month 3',
+        title: 'Workflow Automation & Real-World Capstone',
+        topics: ['Automating daily email & office tasks with Zapier/n8n', 'Building custom study & office AI assistants', 'Best practices for safe & accurate AI usage', 'Final Office Productivity Capstone Project']
       }
     ]
   }
@@ -577,6 +666,7 @@ export const STUDENT_PROJECTS: StudentProject[] = [
     summary: 'An intelligent customer onboarding & support bot integrated with WhatsApp and website widgets for local retail businesses.',
     techStack: ['Voiceflow', 'OpenAI API', 'WhatsApp API', 'Node.js'],
     demoType: 'chatbot',
+    thumbnailUrl: '/assets/aistudio/Gemini_Generated_Image_wgufbwgufbwgufbw_1250eac2.png',
     previewDetails: {
       highlight: 'Reduced customer support inquiry response time from 35 minutes to 3 seconds.',
       features: [
@@ -597,6 +687,7 @@ export const STUDENT_PROJECTS: StudentProject[] = [
     summary: 'Autonomous voice agent designed for medical clinic appointment bookings with ultra-low latency conversational capabilities.',
     techStack: ['ElevenLabs', 'Bland AI', 'Twilio', 'FastAPI'],
     demoType: 'voice',
+    thumbnailUrl: '/assets/aistudio/Gemini_Generated_Image_yt9izuyt9izuyt9i_f60f5bab.png',
     previewDetails: {
       highlight: 'Handles incoming telephone inquiries with natural human tone and dynamic scheduling.',
       features: [
@@ -617,6 +708,7 @@ export const STUDENT_PROJECTS: StudentProject[] = [
     summary: 'High-performance modern e-commerce storefront for an artisanal goods retailer with instant search and secure checkout.',
     techStack: ['React', 'Tailwind CSS', 'Express', 'MongoDB'],
     demoType: 'web',
+    thumbnailUrl: '/assets/aistudio/Gemini_Generated_Image_wf9op1wf9op1wf9o_454598d2.png',
     previewDetails: {
       highlight: 'Lighthouse score 98/100 with sub-second page loads and mobile-first responsive layout.',
       features: [
@@ -629,22 +721,23 @@ export const STUDENT_PROJECTS: StudentProject[] = [
   },
   {
     id: 'proj-4',
-    title: 'Power BI Dashboard',
+    title: 'Social Media Growth System',
     studentName: 'Hamza Ali',
     studentRole: 'Student, Batch 3',
-    course: 'Data Analytics',
-    category: 'data',
-    summary: 'Executive sales performance and financial forecasting dashboard created for a regional distribution company.',
-    techStack: ['Power BI', 'SQL Server', 'DAX', 'Excel'],
-    demoType: 'dashboard',
+    course: 'Digital Marketing & Social Media',
+    category: 'social',
+    summary: 'Complete social media content calendar, AI-assisted reels production, and Meta Ads lead funnel built for a local retail brand.',
+    techStack: ['Meta Ads', 'Canva AI', 'CapCut Pro', 'Content Calendar'],
+    demoType: 'social',
+    thumbnailUrl: '/assets/aistudio/Gemini_Generated_Image_nu3ds8nu3ds8nu3d_bb7832ec.png',
     previewDetails: {
-      highlight: 'Automated 12 manual weekly spreadsheets into a single unified real-time dashboard.',
+      highlight: 'Scaled brand Instagram & Facebook reach by 3.4x in 45 days with automated DM lead capture.',
       features: [
-        'Regional sales map with drill-through analytics',
-        'Profit margin and inventory turnover ratios',
-        'Year-over-Year revenue forecasting trends'
+        '30-day multi-platform Reels & carousel content pipeline',
+        'Targeted Meta & TikTok ad creatives with A/B hook testing',
+        'Automated WhatsApp & Instagram DM inquiry routing'
       ],
-      metrics: 'Saved 14 hours of weekly reporting time'
+      metrics: '180+ qualified customer inquiries generated'
     }
   },
   {
@@ -657,6 +750,7 @@ export const STUDENT_PROJECTS: StudentProject[] = [
     summary: 'Full-cycle autonomous lead generation and qualification pipeline combining web scrapers, AI summarizer, and CRM automations.',
     techStack: ['n8n', 'Gemini AI', 'Airtable', 'Telegram Bot'],
     demoType: 'workflow',
+    thumbnailUrl: '/assets/aistudio/Gemini_Generated_Image_amc1k9amc1k9amc1_220a4c5e.png',
     previewDetails: {
       highlight: 'Harvests leads, filters high-intent prospects via LLM evaluation, and alerts sales reps instantly.',
       features: [
@@ -677,6 +771,7 @@ export const STUDENT_PROJECTS: StudentProject[] = [
     summary: 'Flutter mobile application for local parcel delivery with real-time driver tracking and push notifications.',
     techStack: ['Flutter', 'Dart', 'Firebase', 'Google Maps API'],
     demoType: 'mobile',
+    thumbnailUrl: '/assets/aistudio/Gemini_Generated_Image_2kj38o2kj38o2kj3_aa702be5.png',
     previewDetails: {
       highlight: 'Built and deployed to Android test devices with 60 FPS buttery smooth UI.',
       features: [
@@ -1055,3 +1150,132 @@ export const WHY_CHOOSE_ITEMS = [
     icon: 'Compass'
   }
 ];
+
+export const DECEMBER_SPECIAL_PROGRAM = {
+  courseId: 'ai-automation-agentic-engineering-dec2026',
+  instituteLabel: 'SkillAI Tech Institute – December Special 2026',
+  title: 'AI Automation & Agentic AI Engineering',
+  subtitle: '20 Classes | 4 Weeks | 30-Day Intensive Program',
+  admissionDeadline: '20 December 2026',
+  admissionDeadlineIso: '2026-12-20T23:59:59+05:00',
+  launchStartIso: '2026-12-12T00:00:00+05:00',
+  urduHeadline: 'جدید ترین ٹیکنالوجیز پر مشتمل 30 روزہ پروفیشنل تربیتی پروگرام',
+  urduPitch:
+    'اب وقت صرف AI استعمال کرنے کا نہیں، بلکہ AI کی مدد سے ذہین ایجنٹس، چیٹ بوٹس، وائس اسسٹنٹس اور کاروباری آٹومیشن سسٹمز تیار کرنے کا ہے۔',
+  dailyStructure: 'Concept → Live Practical → Homework (2 Hours Daily · 5 Days/Week)',
+  seatsLabel: 'Limited Seats — Only 15–20 Students',
+  campusLocation: 'SkillAI Tech Institute, Nankana Sahib',
+  whatsapp: '0301-4870303',
+  specs: [
+    { label: 'Course', value: 'AI Automation & Agentic AI Engineering' },
+    { label: 'Batch', value: 'December Special 2026' },
+    { label: 'Admission Deadline', value: '20 December 2026' },
+    { label: 'Duration', value: '30 Days (4 Weeks)' },
+    { label: 'Classes', value: '20 Classes' },
+    { label: 'Schedule', value: '5 Classes / Week' },
+    { label: 'Class Duration', value: '2 Hours Daily' },
+    { label: 'Level', value: 'Beginner to Advanced' },
+    { label: 'Methodology', value: '80% Practical · 20% Concept' },
+    { label: 'Special Launch Fee', value: 'Rs. 10,000' },
+    { label: 'Mode', value: 'Online + Physical' },
+    { label: 'Batch Capacity', value: '15–20 Students Only' }
+  ],
+  whatYouWillLearn: [
+    'AI Automation with n8n',
+    'Build Intelligent AI Agents',
+    'Custom AI Chatbots & RAG Systems',
+    'AI Voice Agents with ElevenLabs & Vapi',
+    'WhatsApp AI Business Assistants',
+    'API Integration & Webhook Automation',
+    'AI-Powered Business Solutions',
+    'Database Integration & Deployment'
+  ],
+  roadmap: [
+    {
+      weekNumber: 1,
+      weekLabel: 'Week 1',
+      classesCount: '5 Classes',
+      title: 'AI Foundations & Automation with n8n',
+      summary: 'AI fundamentals, APIs, Webhooks, n8n, workflow automation',
+      deliverable: 'Self-hosted & cloud n8n webhook pipelines',
+      topics: [
+        'AI engineering fundamentals & prompt structuring',
+        'REST APIs, JSON payloads & Webhooks',
+        'n8n workflow automation architecture',
+        'Hands-on business trigger & action nodes'
+      ]
+    },
+    {
+      weekNumber: 2,
+      weekLabel: 'Week 2',
+      classesCount: '5 Classes',
+      title: 'Intelligent AI Agents & Tool Calling',
+      summary: 'LLMs, prompts, AI agents, tools, memory, multi-agent systems',
+      deliverable: 'Autonomous tool-calling & multi-agent workflows',
+      topics: [
+        'OpenAI, Claude & Gemini system prompting',
+        'AI agents with external tools & persistent memory',
+        'Function calling & structured decision loops',
+        'Multi-agent orchestration & task delegation'
+      ]
+    },
+    {
+      weekNumber: 3,
+      weekLabel: 'Week 3',
+      classesCount: '5 Classes',
+      title: 'RAG, Chatbots & AI Voice Agents',
+      summary: 'Knowledge base, embeddings, Supabase, RAG, ElevenLabs, Vapi',
+      deliverable: 'Live RAG chatbot & real-time voice support agent',
+      topics: [
+        'Knowledge bases, vector embeddings & Supabase',
+        'Production RAG chatbots over private data',
+        'AI Voice Agents with ElevenLabs & Vapi',
+        'Low-latency voice routing & call workflows'
+      ]
+    },
+    {
+      weekNumber: 4,
+      weekLabel: 'Week 4',
+      classesCount: '5 Classes',
+      title: 'Business Automation & Real-World Projects',
+      summary: 'WhatsApp, business systems, deployment, GitHub, capstone project',
+      deliverable: 'Production deployment + GitHub portfolio + Capstone',
+      topics: [
+        'WhatsApp Cloud API AI business assistants',
+        'Clinic, Hotel & E-commerce automation systems',
+        'Database integration, live deployment & GitHub',
+        'Final Capstone Project defense & certification'
+      ]
+    }
+  ],
+  realProjects: [
+    { title: 'AI Clinic Receptionist', category: 'Healthcare Automation', detail: 'Automated appointment booking, patient triage & reminders' },
+    { title: 'AI Hotel Receptionist', category: 'Hospitality Agent', detail: 'Room availability checks, guest FAQ & instant reservations' },
+    { title: 'WhatsApp AI Assistant', category: 'Business Messaging', detail: '24/7 WhatsApp Cloud API customer support & lead capture' },
+    { title: 'AI Voice Customer Support Agent', category: 'Voice AI (Vapi + ElevenLabs)', detail: 'Natural conversational voice handling for incoming support' },
+    { title: 'E-commerce Automation System', category: 'Retail & Orders', detail: 'Order tracking, catalog Q&A & automated status updates' },
+    { title: 'Personal Multi-Agent AI Assistant', category: 'Multi-Agent Systems', detail: 'Coordinated agents managing research, email & scheduling' }
+  ],
+  whatYouGet: [
+    '30 Days Intensive Training',
+    '80% Practical Learning',
+    '5+ Working Automation Workflows',
+    'Real-World Business Projects',
+    'GitHub Portfolio',
+    'Final Capstone Project',
+    'Certificate of Completion'
+  ],
+  technologies: [
+    'n8n',
+    'OpenAI',
+    'Claude',
+    'Gemini',
+    'APIs',
+    'Supabase',
+    'RAG',
+    'ElevenLabs',
+    'Vapi',
+    'WhatsApp Cloud API'
+  ]
+};
+

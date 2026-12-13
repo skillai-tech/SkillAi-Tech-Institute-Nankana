@@ -3,15 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import ParticleCanvas from './components/ParticleCanvas';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
+import DecemberSpecialSection from './components/DecemberSpecialSection';
 import CoursesSection from './components/CoursesSection';
+import ServicesSection from './components/ServicesSection';
 import CourseModal from './components/CourseModal';
 import WhyChooseSection from './components/WhyChooseSection';
 import AboutSection from './components/AboutSection';
 import ProjectsSection from './components/ProjectsSection';
+import StudentTaskVideosSection from './components/StudentTaskVideosSection';
 import PathwaysSection from './components/PathwaysSection';
 import GallerySection from './components/GallerySection';
 import FeesPaymentSection from './components/FeesPaymentSection';
@@ -19,6 +22,7 @@ import CertificateVerification from './components/CertificateVerification';
 import InstructorSection from './components/InstructorSection';
 import TestimonialsSection from './components/TestimonialsSection';
 import BlogAdmissionBanner from './components/BlogAdmissionBanner';
+import FAQSection from './components/FAQSection';
 import Footer from './components/Footer';
 import AdmissionModal from './components/AdmissionModal';
 import StudentPortal from './components/StudentPortal';
@@ -27,7 +31,9 @@ import SearchModal from './components/SearchModal';
 import FloatingContactBar from './components/FloatingContactBar';
 import AIChatAssistant from './components/AIChatAssistant';
 import { Course } from './types';
-import { COURSES } from './data/instituteData';
+import { adminStore } from './services/adminStore';
+import { syncDynamicSEOSchema } from './services/seoService';
+import { knowledgeBaseService } from './services/knowledgeBaseService';
 
 export default function App() {
   const [isApplyModalOpen, setIsApplyModalOpen] = useState(false);
@@ -37,6 +43,26 @@ export default function App() {
   const [selectedCourseForModal, setSelectedCourseForModal] = useState<Course | null>(null);
   const [preSelectedCourseTitle, setPreSelectedCourseTitle] = useState('');
   const [portalPrefillId, setPortalPrefillId] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    const checkAdminRoute = () => {
+      if (window.location.hash === '#admin' || new URLSearchParams(window.location.search).get('admin') === '1') {
+        setIsAdminDashboardOpen(true);
+      }
+    };
+    checkAdminRoute();
+    syncDynamicSEOSchema();
+    const stopAutoTrainer = knowledgeBaseService.initAutoTrainer();
+
+    const syncSeo = () => syncDynamicSEOSchema();
+    window.addEventListener('hashchange', checkAdminRoute);
+    window.addEventListener('skillai_data_updated', syncSeo);
+    return () => {
+      stopAutoTrainer();
+      window.removeEventListener('hashchange', checkAdminRoute);
+      window.removeEventListener('skillai_data_updated', syncSeo);
+    };
+  }, []);
 
   const handleOpenApplyModal = (courseTitle: string = '') => {
     setPreSelectedCourseTitle(courseTitle);
@@ -51,7 +77,7 @@ export default function App() {
   };
 
   const handleSelectCourseById = (courseId: string) => {
-    const found = COURSES.find((c) => c.id === courseId);
+    const found = adminStore.getCourses().find((c) => c.id === courseId);
     if (found) {
       setSelectedCourseForModal(found);
     }
@@ -81,7 +107,6 @@ export default function App() {
         onOpenApplyModal={() => handleOpenApplyModal()}
         onOpenSearchModal={() => setIsSearchModalOpen(true)}
         onOpenStudentPortal={() => handleOpenStudentPortal()}
-        onOpenAdminDashboard={() => setIsAdminDashboardOpen(true)}
         onSelectCourse={handleSelectCourseById}
       />
 
@@ -91,6 +116,12 @@ export default function App() {
         <Hero
           onOpenApplyModal={() => handleOpenApplyModal()}
           onExploreCourses={scrollToCourses}
+        />
+
+        {/* 1b. Dedicated December Special 2026 Intensive Program Section */}
+        <DecemberSpecialSection
+          onSelectCourse={(course) => setSelectedCourseForModal(course)}
+          onOpenApplyModal={(title) => handleOpenApplyModal(title)}
         />
 
         {/* 2. Why Choose SkillAI Section */}
@@ -105,8 +136,14 @@ export default function App() {
           onOpenApplyModalWithCourse={(title) => handleOpenApplyModal(title)}
         />
 
+        {/* 4b. SkillAI Business & AI Services */}
+        <ServicesSection />
+
         {/* 5. Student Projects / Portfolio */}
         <ProjectsSection />
+
+        {/* 5b. Student Task Videos Showcase */}
+        <StudentTaskVideosSection />
 
         {/* 6. Learning Pathways */}
         <PathwaysSection
@@ -131,6 +168,9 @@ export default function App() {
 
         {/* 12. Blog & Admission Dual Banner */}
         <BlogAdmissionBanner onOpenApplyModal={() => handleOpenApplyModal()} />
+
+        {/* 13. Institute FAQs & Local Nankana Sahib Campus Info (AEO & GEO) */}
+        <FAQSection onOpenApplyModal={() => handleOpenApplyModal()} />
       </main>
 
       {/* Footer */}
@@ -170,10 +210,6 @@ export default function App() {
         onOpenApplyModal={() => {
           setIsStudentPortalOpen(false);
           handleOpenApplyModal();
-        }}
-        onOpenAdminDashboard={() => {
-          setIsStudentPortalOpen(false);
-          setIsAdminDashboardOpen(true);
         }}
       />
 

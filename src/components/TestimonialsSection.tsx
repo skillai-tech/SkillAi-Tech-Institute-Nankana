@@ -1,12 +1,24 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Star, ArrowRight, Quote } from 'lucide-react';
-import { REVIEWS } from '../data/instituteData';
+import { websiteStore } from '../services/websiteStore';
+import { Review } from '../types';
 import TiltCard from './TiltCard';
 
 export default function TestimonialsSection() {
+  const [reviews, setReviews] = useState<Review[]>(() => websiteStore.getReviews());
   const [showAll, setShowAll] = useState(false);
 
-  const displayReviews = showAll ? REVIEWS : REVIEWS.slice(0, 3);
+  useEffect(() => {
+    const sync = () => setReviews(websiteStore.getReviews());
+    window.addEventListener('skillai_data_updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('skillai_data_updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const displayReviews = showAll ? reviews : reviews.slice(0, 3);
 
   return (
     <section className="py-20 relative bg-[#040e1f] overflow-hidden border-t border-slate-900">
@@ -14,7 +26,7 @@ export default function TestimonialsSection() {
       <div className="absolute top-1/2 left-1/3 w-80 h-80 bg-blue-600/10 rounded-full blur-[130px] pointer-events-none" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-        {/* Header matching original image */}
+        {/* Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-12 gap-6">
           <div className="space-y-2 text-left">
             <span className="text-xs font-bold uppercase tracking-widest text-cyan-400">

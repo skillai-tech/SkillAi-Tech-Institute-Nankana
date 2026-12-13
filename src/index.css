@@ -67,3 +67,72 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #0ea5e9;
 }
+
+/* New Course Launch & Countdown Animations (compositor-only) */
+@keyframes skillai-shimmer {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+
+@keyframes skillai-halo {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.015);
+  }
+}
+
+@keyframes skillai-digit-tick {
+  0% {
+    opacity: 0.45;
+    transform: translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes skillai-float-card {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.skillai-shimmer-sweep {
+  animation: skillai-shimmer 3.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.skillai-halo-glow {
+  animation: skillai-halo 3.2s ease-in-out infinite;
+}
+
+.skillai-digit-tick {
+  animation: skillai-digit-tick 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.skillai-float-card {
+  animation: skillai-float-card 5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skillai-shimmer-sweep,
+  .skillai-halo-glow,
+  .skillai-digit-tick,
+  .skillai-float-card {
+    animation: none !important;
+  }
+}
+

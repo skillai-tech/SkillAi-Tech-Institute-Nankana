@@ -32,10 +32,11 @@ export interface StudentProject {
   studentName: string;
   studentRole: string;
   course: string;
-  category: 'ai' | 'web' | 'data' | 'automation' | 'mobile';
+  category: 'ai' | 'web' | 'data' | 'automation' | 'mobile' | 'social';
   summary: string;
   techStack: string[];
-  demoType: 'chatbot' | 'voice' | 'web' | 'dashboard' | 'workflow' | 'mobile';
+  demoType: 'chatbot' | 'voice' | 'web' | 'dashboard' | 'workflow' | 'mobile' | 'social';
+  thumbnailUrl?: string;
   previewDetails: {
     highlight: string;
     features: string[];
@@ -63,6 +64,7 @@ export interface BlogPost {
   date: string;
   readTime: string;
   category: string;
+  imageUrl?: string;
   summary: string;
   content: string[];
 }
@@ -109,6 +111,8 @@ export interface LectureItem {
   title: string;
   duration: string;
   status: 'Completed' | 'Current' | 'Locked';
+  courseTitle?: string;
+  batchTiming?: string;
   videoUrl?: string;
   notesTitle?: string;
   resourcesAvailable?: boolean;
@@ -130,6 +134,8 @@ export interface AssignmentItem {
   id: string;
   title: string;
   topic?: string;
+  courseTitle?: string;
+  batchTiming?: string;
   dueDate: string;
   instructions?: string;
   status: 'Pending' | 'Submitted' | 'Late' | 'Checked';
@@ -148,6 +154,8 @@ export interface PracticalProjectItem {
   id: string;
   title: string;
   description: string;
+  courseTitle?: string;
+  batchTiming?: string;
   status: 'Completed' | 'In Progress' | 'Not Started';
   githubUrl?: string;
   liveDemoUrl?: string;
@@ -186,12 +194,16 @@ export interface AnnouncementItem {
   date: string;
   author: string;
   priority: 'normal' | 'high';
+  targetAudience?: string;
+  timestamp?: string;
 }
 
 export interface ResourceItem {
   id: string;
   title: string;
   category: string;
+  courseTitle?: string;
+  batchTiming?: string;
   type: 'pdf' | 'zip' | 'link' | 'code';
   size?: string;
   downloadUrl?: string;
@@ -208,6 +220,14 @@ export interface PortalStudent {
   education: string;
   avatar: string;
   role: 'student' | 'admin';
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
+  isFrozen?: boolean;
+  freezeReason?: string;
+  frozenAt?: string;
+  password?: string;
+  passwordHash?: string;
+  passwordResetRequested?: boolean;
+  passwordResetRequestedAt?: string;
   enrolledCourse: string;
   enrolledCourses: EnrolledCourseItem[];
   progressPercent: number;
@@ -229,6 +249,7 @@ export interface PortalStudent {
     status: 'Paid' | 'Pending' | 'Installment Due';
     history: FeeHistoryItem[];
   };
+  paymentProof?: FeePaymentProof;
   lectures: LectureItem[];
   schedule: ClassScheduleItem[];
   assignments: AssignmentItem[];
@@ -259,13 +280,54 @@ export interface AssistantMessage {
   sender: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  sources?: string[];
+  isError?: boolean;
   actionButton?: {
     label: string;
     action: string;
+    courseTitle?: string;
   };
 }
 
+export interface KnowledgeChunk {
+  id: string;
+  category: string;
+  title: string;
+  content: string;
+  keywords: string[];
+  isAnchor?: boolean;
+  updatedAt: number;
+}
+
+export interface KnowledgeSyncState {
+  status: 'idle' | 'training' | 'synced' | 'error';
+  versionHash: string;
+  chunkCount: number;
+  lastTrainedAt: number | null;
+  categoryCounts: Record<string, number>;
+  errorMessage?: string;
+}
+
 export type AdminRole = 'super-admin' | 'admin' | 'instructor' | 'accountant' | 'admission-officer';
+
+export interface FeePaymentProof {
+  method: string;
+  totalFee?: number;
+  paidAmount: number;
+  remainingFee?: number;
+  transactionId: string;
+  senderAccount?: string;
+  paymentDate: string;
+  slipImageDataUrl?: string;
+  slipFileName?: string;
+  receiptMimeType?: string;
+  driveReceiptUrl?: string;
+  receiptFolderPath?: string;
+  verificationStatus: 'Pending Verification' | 'Verified' | 'Rejected';
+  verifiedAt?: string;
+  verifiedBy?: string;
+  notes?: string;
+}
 
 export interface AdmissionApplication {
   id: string;
@@ -280,7 +342,9 @@ export interface AdmissionApplication {
   timing: string;
   referralSource?: string;
   appliedDate: string;
-  status: 'New' | 'Contacted' | 'Interview' | 'Enrolled' | 'Rejected';
+  status: 'Pending Approval' | 'New' | 'Contacted' | 'Interview' | 'Enrolled' | 'Rejected';
+  studentId?: string;
+  paymentProof?: FeePaymentProof;
   notes?: string;
 }
 
@@ -320,4 +384,147 @@ export interface AutomationLog {
   details: string;
   timestamp: string;
   status: 'Success' | 'Processing' | 'Failed';
+}
+
+export interface HeroHighlightPillar {
+  id: string;
+  label: string;
+  icon: string;
+}
+
+export interface HeroSectionContent {
+  tagline: string;
+  headlineLine1: string;
+  headlineHighlight: string;
+  subtitle: string;
+  primaryCtaText: string;
+  secondaryCtaText: string;
+  trustText: string;
+  founderBadge: string;
+  calligraphyLine1: string;
+  calligraphyLine2: string;
+  calligraphyLine3: string;
+  heroImageUrl: string;
+  pillars: HeroHighlightPillar[];
+}
+
+export interface WhyChooseItem {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+}
+
+export interface WhyChooseSectionContent {
+  eyebrow: string;
+  heading: string;
+  description: string;
+  ctaText: string;
+  items: WhyChooseItem[];
+}
+
+export interface InstituteStatItem {
+  id: string;
+  value: number;
+  suffix: string;
+  label: string;
+  icon: string;
+}
+
+export interface AboutSectionContent {
+  eyebrow: string;
+  headingLine1: string;
+  headingHighlight: string;
+  description: string;
+  missionTitle: string;
+  missionText: string;
+  visionTitle: string;
+  visionText: string;
+  campusBadgeTitle: string;
+  campusBadgeSubtitle: string;
+  campusBadgeTag: string;
+  labImageUrl: string;
+  stats: InstituteStatItem[];
+  highlights: string[];
+}
+
+export interface GalleryEnvironmentItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  imageUrl: string;
+}
+
+export interface GallerySectionContent {
+  eyebrow: string;
+  heading: string;
+  description: string;
+  items: GalleryEnvironmentItem[];
+}
+
+export interface StudentTaskVideo {
+  id: string;
+  title: string;
+  studentName: string;
+  course: string;
+  batch: string;
+  taskTopic: string;
+  duration: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  description: string;
+  publishedDate: string;
+  featured?: boolean;
+}
+
+export interface FounderCredential {
+  id: string;
+  label: string;
+  icon: string;
+}
+
+export interface InstructorSectionContent {
+  eyebrow: string;
+  name: string;
+  role: string;
+  badgeLabel: string;
+  quote: string;
+  signatureName: string;
+  whatsappUrl: string;
+  imageUrl: string;
+  credentials: FounderCredential[];
+}
+
+export interface AdmissionBannerContent {
+  badge: string;
+  heading: string;
+  description: string;
+  buttonText: string;
+  imageUrl: string;
+}
+
+export type ServiceCategory = 'ai-bots' | 'automation' | 'web-apps' | 'growth-ads';
+
+export interface ServiceItem {
+  id: string;
+  title: string;
+  category: ServiceCategory;
+  categoryLabel: string;
+  tagline: string;
+  description: string;
+  icon: string;
+  deliverables: string[];
+  turnaround: string;
+  featured?: boolean;
+}
+
+export interface ServicesSectionContent {
+  eyebrow: string;
+  headingLine1: string;
+  headingHighlight: string;
+  description: string;
+  ctaTitle: string;
+  ctaSubtitle: string;
+  items: ServiceItem[];
 }

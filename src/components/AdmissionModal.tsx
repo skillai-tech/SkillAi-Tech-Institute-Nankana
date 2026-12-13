@@ -1,10 +1,30 @@
-import { useState } from 'react';
-import { X, CheckCircle2, Send, Sparkles, MessageCircle, ArrowRight, Printer, BookOpen, Clock, UserCheck } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import {
+  X,
+  Clock,
+  Send,
+  Sparkles,
+  MessageCircle,
+  ArrowRight,
+  ArrowLeft,
+  UserCheck,
+  Lock,
+  Upload,
+  Copy,
+  Check,
+  CreditCard,
+  Mail,
+  FileImage,
+  FileText,
+  ExternalLink,
+  ShieldCheck
+} from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { COURSES, INSTITUTE_INFO } from '../data/instituteData';
 import { portalStore } from '../services/portalStore';
 import { adminStore } from '../services/adminStore';
-import { PortalStudent } from '../types';
+import { validatePasswordStrength, sanitizeReceiptUrl, sanitizeExternalUrl } from '../services/securityService';
+import { Course, FeePaymentProof, PortalStudent } from '../types';
 
 interface AdmissionModalProps {
   isOpen: boolean;
@@ -13,12 +33,110 @@ interface AdmissionModalProps {
   onOpenStudentPortal?: (studentId?: string) => void;
 }
 
+type ModalStep = 'details' | 'payment' | 'submitted';
+
+interface EmailDeliveryResult {
+  checked: boolean;
+  delivered: boolean;
+  studentEmailSent: boolean;
+  adminEmailSent: boolean;
+  adminTarget: string;
+  sheetsSynced?: boolean;
+  driveReceiptUrl?: string;
+  receiptFolderPath?: string;
+}
+
+function getTodayIsoDate(): string {
+  return new Date().toISOString().split('T')[0];
+}
+
+async function processReceiptFile(file: File): Promise<{ dataUrl: string; mimeType: string }> {
+  const lowerName = file.name.toLowerCase();
+  const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+  const isJpg = file.type === 'image/jpeg' || file.type === 'image/jpg' || lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg');
+  const isPng = file.type === 'image/png' || lowerName.endsWith('.png');
+
+  if (!isPdf && !isJpg && !isPng) {
+    throw new Error('Please upload a JPG, PNG, or PDF fee payment receipt.');
+  }
+
+  if (file.size > 4.5 * 1024 * 1024) {
+    throw new Error('Receipt file must be smaller than 4.5 MB.');
+  }
+
+  if (isPdf) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read the selected PDF file.'));
+      reader.onload = () => {
+        const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+        const safeUrl = sanitizeReceiptUrl(rawUrl);
+        if (!safeUrl || !safeUrl.startsWith('data:application/pdf;base64,')) {
+          reject(new Error('Invalid PDF receipt file.'));
+          return;
+        }
+        resolve({ dataUrl: safeUrl, mimeType: 'application/pdf' });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected slip file.'));
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file. Please select a valid JPG or PNG payment receipt.'));
+      img.onload = () => {
+        const maxDim = 1100;
+        let width = img.width;
+        let height = img.height;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Unable to process receipt image in browser.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const targetMime = isPng ? 'image/png' : 'image/jpeg';
+        const compressed = isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.85);
+        const safeUrl = sanitizeReceiptUrl(compressed);
+        if (!safeUrl) {
+          reject(new Error('Unsupported receipt format.'));
+          return;
+        }
+        resolve({ dataUrl: safeUrl, mimeType: targetMime });
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function AdmissionModal({
   isOpen,
   onClose,
   preSelectedCourse = '',
   onOpenStudentPortal
 }: AdmissionModalProps) {
+  const [availableCourses, setAvailableCourses] = useState<Course[]>(() => {
+    const live = adminStore.getCourses();
+    return live.length > 0 ? live : COURSES;
+  });
+
+  const [step, setStep] = useState<ModalStep>('details');
   const [formData, setFormData] = useState({
     fullName: '',
     fatherName: '',
@@ -31,78 +149,353 @@ export default function AdmissionModal({
     mode: 'Physical Campus (Nankana)',
     timing: 'Evening (5:00 PM – 7:00 PM)',
     referralSource: 'Social Media (Facebook / Instagram)',
+    password: ''
+  });
+
+  const [paymentData, setPaymentData] = useState({
+    method: 'JazzCash',
+    paidAmount: String(COURSES[0].feePKR || 10000),
+    transactionId: '',
+    senderAccount: '',
+    paymentDate: getTodayIsoDate(),
+    slipImageDataUrl: '',
+    slipFileName: '',
+    receiptMimeType: '',
     notes: ''
   });
 
-  const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [appId, setAppId] = useState('');
   const [enrolledStudent, setEnrolledStudent] = useState<PortalStudent | null>(null);
+  const [passwordError, setPasswordError] = useState('');
+  const [paymentError, setPaymentError] = useState('');
+  const [copiedAccount, setCopiedAccount] = useState<string | null>(null);
+  const [emailStatus, setEmailStatus] = useState<EmailDeliveryResult>({
+    checked: false,
+    delivered: false,
+    studentEmailSent: false,
+    adminEmailSent: false,
+    adminTarget: 'skillaitechinstitute@gmail.com',
+    sheetsSynced: false,
+    driveReceiptUrl: '',
+    receiptFolderPath: ''
+  });
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const selectedCourseObj =
+    availableCourses.find((c) => c.title === formData.course) || availableCourses[0] || COURSES[0];
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const live = adminStore.getCourses();
+    const list = live.length > 0 ? live : COURSES;
+    setAvailableCourses(list);
+    setStep('details');
+    setPasswordError('');
+    setPaymentError('');
+
+    const targetCourseTitle =
+      preSelectedCourse ||
+      (list.some((c) => c.title === formData.course) ? formData.course : list[0]?.title || COURSES[0].title);
+
+    const matchedCourse = list.find((c) => c.title === targetCourseTitle) || list[0];
+    setFormData((prev) => ({ ...prev, course: targetCourseTitle }));
+    setPaymentData((prev) => ({
+      ...prev,
+      paidAmount: String(matchedCourse?.feePKR || 10000),
+      paymentDate: getTodayIsoDate()
+    }));
+  }, [isOpen, preSelectedCourse]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleCopyAccount = (key: string, text: string) => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    setCopiedAccount(key);
+    setTimeout(() => setCopiedAccount(null), 1800);
+  };
+
+  const handleDetailsNext = (e: React.FormEvent) => {
     e.preventDefault();
+    setPasswordError('');
+
+    const phoneDigits = formData.whatsappNumber.replace(/\D/g, '');
+    if (formData.fullName.trim().length < 2 || formData.fatherName.trim().length < 2) {
+      setPasswordError('Please enter valid full name and father name.');
+      return;
+    }
+    if (phoneDigits.length < 7) {
+      setPasswordError('Please enter a valid WhatsApp / mobile number.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(formData.email.trim())) {
+      setPasswordError('Please enter a valid email address.');
+      return;
+    }
+
+    const strength = validatePasswordStrength(formData.password, 6);
+    if (!strength.ok) {
+      setPasswordError(strength.error || 'Password must be at least 6 characters with letters and numbers.');
+      return;
+    }
+
+    const dupCheck = portalStore.findDuplicateAdmission(
+      formData.email,
+      formData.whatsappNumber,
+      formData.course,
+      ''
+    );
+    if (dupCheck.duplicate) {
+      setPasswordError(dupCheck.reason || 'An admission for this student and course already exists.');
+      return;
+    }
+
+    const courseObj = availableCourses.find((c) => c.title === formData.course);
+    if (courseObj) {
+      setPaymentData((prev) => ({
+        ...prev,
+        paidAmount: prev.paidAmount || String(courseObj.feePKR || 10000)
+      }));
+    }
+
+    setStep('payment');
+  };
+
+  const handleCourseChange = (newCourseTitle: string) => {
+    setFormData((prev) => ({ ...prev, course: newCourseTitle }));
+    const matched = availableCourses.find((c) => c.title === newCourseTitle);
+    if (matched) {
+      setPaymentData((prev) => ({ ...prev, paidAmount: String(matched.feePKR || 10000) }));
+    }
+  };
+
+  const handleSlipUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setPaymentError('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const processed = await processReceiptFile(file);
+      setPaymentData((prev) => ({
+        ...prev,
+        slipImageDataUrl: processed.dataUrl,
+        slipFileName: file.name,
+        receiptMimeType: processed.mimeType
+      }));
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : 'Unable to attach fee receipt.');
+    }
+  };
+
+  const totalCourseFee = Math.max(0, Math.round(selectedCourseObj.feePKR || 0));
+  const parsedPaidAmount = Math.max(0, Math.round(Number(paymentData.paidAmount) || 0));
+  const computedRemainingFee = Math.max(0, totalCourseFee - parsedPaidAmount);
+
+  const handleFinalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    setPaymentError('');
+
+    const paidAmountNum = Math.round(Number(paymentData.paidAmount) || 0);
+    if (!Number.isFinite(paidAmountNum) || paidAmountNum <= 0) {
+      setPaymentError('Please enter a valid Paid Amount in PKR.');
+      return;
+    }
+    if (paymentData.transactionId.trim().length < 3) {
+      setPaymentError('Please enter a valid Payment / Transaction ID (TID) (minimum 3 characters).');
+      return;
+    }
+    if (!paymentData.slipImageDataUrl) {
+      setPaymentError('Please upload your fee payment receipt (JPG, PNG, or PDF) for verification.');
+      return;
+    }
+
+    // Client-side duplicate check against portal & admin application records
+    const localDup = portalStore.findDuplicateAdmission(
+      formData.email,
+      formData.whatsappNumber,
+      formData.course,
+      paymentData.transactionId
+    );
+    if (localDup.duplicate) {
+      setPaymentError(localDup.reason || 'Duplicate admission submission detected.');
+      return;
+    }
+
+    const appDup = adminStore.getApplications().find((a) => {
+      const existingTid = (a.paymentProof?.transactionId || '').trim().toLowerCase();
+      const sameTid = existingTid && existingTid === paymentData.transactionId.trim().toLowerCase();
+      const sameStudentCourse =
+        (a.email.trim().toLowerCase() === formData.email.trim().toLowerCase() ||
+          a.whatsapp.replace(/\D/g, '') === formData.whatsappNumber.replace(/\D/g, '')) &&
+        a.course.trim().toLowerCase() === formData.course.trim().toLowerCase();
+      return sameTid || sameStudentCourse;
+    });
+    if (appDup) {
+      setPaymentError(
+        `Duplicate submission blocked: A matching admission/payment record already exists (${appDup.studentId || appDup.id}).`
+      );
+      return;
+    }
+
     setLoading(true);
 
-    // Dynamic enrollment into SkillAI Portal Store (LMS database)
-    const newStudent = portalStore.enrollStudentFromAdmission({
-      fullName: formData.fullName,
-      fatherName: formData.fatherName,
-      whatsappNumber: formData.whatsappNumber,
-      email: formData.email,
-      city: formData.city,
-      education: formData.education,
-      course: formData.course,
-      mode: formData.mode,
-      timing: formData.timing
-    });
+    const remainingFee = Math.max(0, totalCourseFee - paidAmountNum);
+    const proofPayload: FeePaymentProof = {
+      method: paymentData.method,
+      totalFee: totalCourseFee,
+      paidAmount: paidAmountNum,
+      remainingFee,
+      transactionId: paymentData.transactionId.trim(),
+      senderAccount: paymentData.senderAccount.trim(),
+      paymentDate: paymentData.paymentDate || getTodayIsoDate(),
+      slipImageDataUrl: paymentData.slipImageDataUrl,
+      slipFileName: paymentData.slipFileName || 'fee-receipt.jpg',
+      receiptMimeType: paymentData.receiptMimeType || 'image/jpeg',
+      verificationStatus: 'Pending Verification',
+      notes: paymentData.notes.trim()
+    };
 
-    setEnrolledStudent(newStudent);
-    setAppId(newStudent.studentId);
+    try {
+      const resp = await fetch('/api/admissions/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: formData.fullName.trim(),
+          fatherName: formData.fatherName.trim(),
+          whatsappNumber: formData.whatsappNumber.trim(),
+          email: formData.email.trim(),
+          city: formData.city.trim(),
+          education: formData.education,
+          course: formData.course,
+          mode: formData.mode,
+          timing: formData.timing,
+          referralSource: formData.referralSource,
+          totalFee: totalCourseFee,
+          clientMaxStudentNumber: portalStore.getMaxStuNumber(),
+          paymentProof: proofPayload
+        })
+      });
 
-    // Also record in Admin Admissions pipeline
-    adminStore.addApplication({
-      fullName: formData.fullName,
-      fatherName: formData.fatherName,
-      whatsapp: formData.whatsappNumber,
-      email: formData.email || `${formData.fullName.toLowerCase().replace(/\s+/g, '')}@student.skillai.pk`,
-      city: formData.city,
-      education: formData.education,
-      course: formData.course,
-      mode: formData.mode,
-      timing: formData.timing,
-      referralSource: formData.referralSource,
-      notes: `Direct enrollment completed. Generated Roll No: ${newStudent.studentId}`
-    });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || json?.ok !== true) {
+        setPaymentError(
+          json?.error || 'Could not submit your admission right now. Please verify your details and try again.'
+        );
+        setLoading(false);
+        return;
+      }
 
-    setTimeout(() => {
+      const generatedStudentId: string = json.studentId;
+      const driveReceiptUrl = sanitizeExternalUrl(json.driveReceiptUrl, '');
+      const finalProof: FeePaymentProof = {
+        ...proofPayload,
+        totalFee: typeof json.totalFee === 'number' ? json.totalFee : totalCourseFee,
+        paidAmount: typeof json.paidAmount === 'number' ? json.paidAmount : paidAmountNum,
+        remainingFee: typeof json.remainingFee === 'number' ? json.remainingFee : remainingFee,
+        driveReceiptUrl: driveReceiptUrl !== '#' ? driveReceiptUrl : '',
+        receiptFolderPath: typeof json.receiptFolderPath === 'string' ? json.receiptFolderPath : '',
+        verificationStatus: 'Pending Verification'
+      };
+
+      const newStudent = portalStore.enrollStudentFromAdmission(
+        {
+          fullName: formData.fullName,
+          fatherName: formData.fatherName,
+          whatsappNumber: formData.whatsappNumber,
+          email: formData.email,
+          city: formData.city,
+          education: formData.education,
+          course: formData.course,
+          mode: formData.mode,
+          timing: formData.timing,
+          password: formData.password.trim(),
+          paymentProof: finalProof
+        },
+        { autoApprove: false, preferredStudentId: generatedStudentId }
+      );
+
+      setEnrolledStudent(newStudent);
+      setAppId(newStudent.studentId);
+
+      adminStore.addApplication({
+        fullName: formData.fullName,
+        fatherName: formData.fatherName,
+        whatsapp: formData.whatsappNumber,
+        email: formData.email.trim(),
+        city: formData.city,
+        education: formData.education,
+        course: formData.course,
+        mode: formData.mode,
+        timing: formData.timing,
+        referralSource: formData.referralSource,
+        status: 'Pending Approval',
+        studentId: newStudent.studentId,
+        paymentProof: finalProof,
+        notes: `Fee Proof Submitted (Total: PKR ${totalCourseFee.toLocaleString()} · Paid: PKR ${paidAmountNum.toLocaleString()} · Remaining: PKR ${remainingFee.toLocaleString()} · ${finalProof.method} · TID: ${finalProof.transactionId}). Pending Verification.`
+      });
+
+      setEmailStatus({
+        checked: true,
+        delivered: Boolean(json?.delivered),
+        studentEmailSent: Boolean(json?.studentEmailSent),
+        adminEmailSent: Boolean(json?.adminEmailSent),
+        adminTarget: json?.adminTarget || 'skillaitechinstitute@gmail.com',
+        sheetsSynced: Boolean(json?.sheetsSynced),
+        driveReceiptUrl: finalProof.driveReceiptUrl,
+        receiptFolderPath: finalProof.receiptFolderPath
+      });
+
       setLoading(false);
-      setSubmitted(true);
-
+      setStep('submitted');
       confetti({
-        particleCount: 110,
-        spread: 90,
+        particleCount: 80,
+        spread: 70,
         origin: { y: 0.6 }
       });
-    }, 500);
+    } catch {
+      setPaymentError('Network error while submitting admission. Please check your connection and try again.');
+      setLoading(false);
+    }
   };
 
   const getWhatsAppMessageUrl = () => {
     const text = encodeURIComponent(
-      `*SkillAI Online Admission Registration*\n` +
-      `*Student ID / Roll No:* ${appId}\n` +
+      `*SkillAI Admission & Fee Proof (Pending Verification)*\n` +
+      `*Student ID:* ${appId}\n` +
       `*Student Name:* ${formData.fullName}\n` +
-      `*Father's Name:* ${formData.fatherName}\n` +
+      `*Course:* ${formData.course}\n` +
+      `*Paid Amount:* PKR ${Number(paymentData.paidAmount || 0).toLocaleString()}\n` +
+      `*Method:* ${paymentData.method}\n` +
+      `*Payment / TID:* ${paymentData.transactionId}\n` +
       `*WhatsApp:* ${formData.whatsappNumber}\n` +
-      `*City:* ${formData.city}\n` +
-      `*Selected Course:* ${formData.course}\n` +
-      `*Mode:* ${formData.mode}\n` +
-      `*Batch Timing:* ${formData.timing}\n` +
-      `*Education:* ${formData.education}\n` +
-      `*Status:* Enrolled in Portal LMS`
+      `*Email:* ${formData.email}`
     );
     return `https://wa.me/923014870303?text=${text}`;
+  };
+
+  const getAdminMailtoUrl = () => {
+    const subject = encodeURIComponent(
+      `New Admission & Fee Proof Follow-Up (${formData.fullName} · ${appId})`
+    );
+    const body = encodeURIComponent(
+      `Assalam o Alaikum SkillAI Admin,\n\n` +
+      `New admission submitted with fee payment proof — please verify and approve Student Portal access:\n` +
+      `Student ID: ${appId}\n` +
+      `Name: ${formData.fullName}\n` +
+      `Father's Name: ${formData.fatherName}\n` +
+      `Course: ${formData.course}\n` +
+      `WhatsApp: ${formData.whatsappNumber}\n` +
+      `Email: ${formData.email}\n` +
+      `Paid Amount: PKR ${Number(paymentData.paidAmount || 0).toLocaleString()}\n` +
+      `Payment Method: ${paymentData.method}\n` +
+      `Transaction ID (TID): ${paymentData.transactionId}\n` +
+      `Payment Date: ${paymentData.paymentDate}`
+    );
+    return `mailto:skillaitechinstitute@gmail.com?subject=${subject}&body=${body}`;
   };
 
   const handleOpenPortalFromModal = () => {
@@ -110,12 +503,14 @@ export default function AdmissionModal({
       onClose();
       onOpenStudentPortal(enrolledStudent.studentId);
     } else {
-      resetForm();
+      resetAndClose();
     }
   };
 
-  const resetForm = () => {
-    setSubmitted(false);
+  const resetAndClose = () => {
+    setStep('details');
+    setPaymentError('');
+    setPasswordError('');
     onClose();
   };
 
@@ -126,29 +521,49 @@ export default function AdmissionModal({
         onClick={(e) => e.stopPropagation()}
       >
         <button
-          onClick={resetForm}
-          className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-white bg-slate-800/60 hover:bg-slate-700 transition-colors z-10"
+          type="button"
+          onClick={resetAndClose}
+          aria-label="Close modal"
+          className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-white bg-slate-800/60 hover:bg-slate-700 transition-colors z-10 cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
-        {!submitted ? (
+        {/* Progress Indicator for 2-Step Application */}
+        {step !== 'submitted' && (
+          <div className="flex items-center gap-3 mb-5 pr-10 text-xs">
+            <div className={`flex items-center gap-1.5 font-semibold ${step === 'details' ? 'text-cyan-300' : 'text-emerald-400'}`}>
+              <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${step === 'details' ? 'bg-cyan-500 text-slate-950' : 'bg-emerald-500 text-slate-950'}`}>
+                1
+              </span>
+              <span>Student Details</span>
+            </div>
+            <div className="h-px flex-1 bg-slate-800" />
+            <div className={`flex items-center gap-1.5 font-semibold ${step === 'payment' ? 'text-amber-300' : 'text-slate-500'}`}>
+              <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${step === 'payment' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'}`}>
+                2
+              </span>
+              <span>Fee Payment &amp; Slip Proof</span>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 1: STUDENT ADMISSION DETAILS */}
+        {step === 'details' && (
           <div>
             <div className="space-y-1.5 pr-8">
-              <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 text-xs font-semibold uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                Admissions Open 2026
-              </span>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
+                Admissions Open 2026 · Step 1 of 2
+              </p>
               <h3 className="text-2xl sm:text-3xl font-extrabold text-white font-display">
                 Online Admission Application
               </h3>
               <p className="text-xs sm:text-sm text-slate-300">
-                Reserve your seat at SkillAI Tech Institute Nankana. Complete the official registration form below.
+                Fill in your admission details first. Next, you will submit your fee payment ID &amp; paid slip screenshot for instant verification.
               </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-              {/* Full Name & Father Name */}
+            <form onSubmit={handleDetailsNext} className="mt-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
@@ -179,7 +594,6 @@ export default function AdmissionModal({
                 </div>
               </div>
 
-              {/* WhatsApp Number & Email */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
@@ -197,10 +611,11 @@ export default function AdmissionModal({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Email Address (Optional)
+                    Email Address * <span className="text-[10px] font-normal text-cyan-300">(For Portal Access Email)</span>
                   </label>
                   <input
                     type="email"
+                    required
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     placeholder="student@gmail.com"
@@ -209,12 +624,9 @@ export default function AdmissionModal({
                 </div>
               </div>
 
-              {/* Age, City, Education */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Age
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Age</label>
                   <input
                     type="number"
                     min="8"
@@ -258,27 +670,23 @@ export default function AdmissionModal({
                 </div>
               </div>
 
-              {/* Course Selection */}
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Select Program *
                 </label>
                 <select
                   value={formData.course}
-                  onChange={(e) => setFormData({ ...formData, course: e.target.value })}
+                  onChange={(e) => handleCourseChange(e.target.value)}
                   className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
                 >
-                  {COURSES.map((c) => (
+                  {availableCourses.map((c) => (
                     <option key={c.id} value={c.title}>
                       {c.title} — {c.duration} ({c.fee})
                     </option>
                   ))}
-                  <option value="Kids AI Explorer (Class 3 - 5)">Kids AI Explorer (Class 3 - 5)</option>
-                  <option value="Teens AI Productivity (Class 6 - 8)">Teens AI Productivity (Class 6 - 8)</option>
                 </select>
               </div>
 
-              {/* Learning Mode & Preferred Timing */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
@@ -307,55 +715,373 @@ export default function AdmissionModal({
                     onChange={(e) => setFormData({ ...formData, timing: e.target.value })}
                     className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
                   >
-                    <option value="Evening (5:00 PM – 7:00 PM)">
-                      Evening (5:00 PM – 7:00 PM)
-                    </option>
-                    <option value="Night (7:30 PM – 9:30 PM)">
-                      Night (7:30 PM – 9:30 PM)
-                    </option>
-                    <option value="Morning (10:00 AM – 12:00 PM)">
-                      Morning (10:00 AM – 12:00 PM)
-                    </option>
-                    <option value="Weekend Special (Sat & Sun)">
-                      Weekend Special (Sat & Sun)
-                    </option>
+                    <option value="Evening (5:00 PM – 7:00 PM)">Evening (5:00 PM – 7:00 PM)</option>
+                    <option value="Night (7:30 PM – 9:30 PM)">Night (7:30 PM – 9:30 PM)</option>
+                    <option value="Morning (10:00 AM – 12:00 PM)">Morning (10:00 AM – 12:00 PM)</option>
+                    <option value="Weekend Special (Sat & Sun)">Weekend Special (Sat &amp; Sun)</option>
                   </select>
                 </div>
               </div>
 
-              {/* How did you hear about SkillAI? */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  How did you hear about SkillAI?
-                </label>
-                <select
-                  value={formData.referralSource}
-                  onChange={(e) => setFormData({ ...formData, referralSource: e.target.value })}
-                  className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
-                >
-                  <option value="Social Media (Facebook / Instagram)">Social Media (Facebook / Instagram)</option>
-                  <option value="Friend or Family Recommendation">Friend or Family Recommendation</option>
-                  <option value="Institute Banner / Flyer in Nankana">Institute Banner / Flyer in Nankana</option>
-                  <option value="Google Search / Maps">Google Search / Maps</option>
-                  <option value="YouTube / TikTok">YouTube / TikTok</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    How did you hear about SkillAI?
+                  </label>
+                  <select
+                    value={formData.referralSource}
+                    onChange={(e) => setFormData({ ...formData, referralSource: e.target.value })}
+                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
+                  >
+                    <option value="Social Media (Facebook / Instagram)">Social Media (Facebook / Instagram)</option>
+                    <option value="Friend or Family Recommendation">Friend or Family Recommendation</option>
+                    <option value="Institute Banner / Flyer in Nankana">Institute Banner / Flyer in Nankana</option>
+                    <option value="Google Search / Maps">Google Search / Maps</option>
+                    <option value="YouTube / TikTok">YouTube / TikTok</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Portal Login Password *
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={formData.password}
+                    onChange={(e) => {
+                      setPasswordError('');
+                      setFormData({ ...formData, password: e.target.value });
+                    }}
+                    placeholder="Min 6 chars (letters + numbers)"
+                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
+                  />
+                  {passwordError && (
+                    <p className="text-[11px] text-rose-400 mt-1">{passwordError}</p>
+                  )}
+                </div>
               </div>
 
-              {/* Submit Button */}
               <div className="pt-2">
                 <button
                   type="submit"
+                  className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-slate-950 font-bold text-sm shadow-[0_0_25px_rgba(251,191,36,0.3)] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Proceed to Fee Payment &amp; Slip Proof</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* STEP 2: DEDICATED FEE PAYMENT & SLIP PROOF WINDOW */}
+        {step === 'payment' && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                  Fee Payment &amp; Slip Verification · Step 2 of 2
+                </p>
+                <h3 className="text-xl sm:text-2xl font-extrabold text-white font-display mt-0.5">
+                  Submit Course Fee &amp; Payment Proof
+                </h3>
+                <p className="text-xs text-slate-300 mt-1">
+                  Pay your fee to any official SkillAI account below, then submit your Transaction ID &amp; Paid Slip screenshot.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setStep('details')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Edit Student Details</span>
+              </button>
+            </div>
+
+            {/* Selected Course Fee Summary */}
+            <div className="p-4 rounded-2xl bg-[#040c1b] border border-cyan-500/25 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Selected Program</span>
+                  <span className="font-bold text-white text-sm">{selectedCourseObj.title}</span>
+                  <span className="text-slate-400 block text-[11px] mt-0.5">
+                    Student: {formData.fullName} · {formData.timing}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-slate-400 block text-[11px]">Total Course Fee</span>
+                  <span className="text-lg font-extrabold text-amber-300 tabular-nums">
+                    {selectedCourseObj.fee}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-slate-800/90 text-[11px]">
+                <div>
+                  <span className="text-slate-400 block">Total Fee</span>
+                  <span className="font-mono font-bold text-white tabular-nums">
+                    PKR {totalCourseFee.toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Paid Amount</span>
+                  <span className="font-mono font-bold text-emerald-300 tabular-nums">
+                    PKR {parsedPaidAmount.toLocaleString()}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-slate-400 block">Remaining Fee</span>
+                  <span className="font-mono font-bold text-amber-300 tabular-nums">
+                    PKR {computedRemainingFee.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Official SkillAI Payment Accounts */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-[#051024] border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-rose-300">JazzCash</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyAccount('jc', INSTITUTE_INFO.paymentDetails.jazzcash.accountNumber)}
+                    className="text-[11px] text-cyan-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedAccount === 'jc' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedAccount === 'jc' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <p className="font-mono font-bold text-white tabular-nums">
+                  {INSTITUTE_INFO.paymentDetails.jazzcash.accountNumber}
+                </p>
+                <p className="text-[11px] text-slate-400">{INSTITUTE_INFO.paymentDetails.jazzcash.accountTitle}</p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#051024] border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-emerald-300">EasyPaisa</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyAccount('ep', INSTITUTE_INFO.paymentDetails.easypaisa.accountNumber)}
+                    className="text-[11px] text-cyan-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedAccount === 'ep' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedAccount === 'ep' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <p className="font-mono font-bold text-white tabular-nums">
+                  {INSTITUTE_INFO.paymentDetails.easypaisa.accountNumber}
+                </p>
+                <p className="text-[11px] text-slate-400">{INSTITUTE_INFO.paymentDetails.easypaisa.accountTitle}</p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#051024] border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-cyan-300">{INSTITUTE_INFO.paymentDetails.bankTransfer.bankName}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyAccount('bank', INSTITUTE_INFO.paymentDetails.bankTransfer.accountNumber)}
+                    className="text-[11px] text-cyan-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedAccount === 'bank' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedAccount === 'bank' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <p className="font-mono font-bold text-white tabular-nums">
+                  {INSTITUTE_INFO.paymentDetails.bankTransfer.accountNumber}
+                </p>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {INSTITUTE_INFO.paymentDetails.bankTransfer.accountTitle}
+                </p>
+              </div>
+            </div>
+
+            {/* Fee Proof Form */}
+            <form onSubmit={handleFinalSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Payment Method *
+                  </label>
+                  <select
+                    value={paymentData.method}
+                    onChange={(e) => setPaymentData({ ...paymentData, method: e.target.value })}
+                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
+                  >
+                    <option value="JazzCash">JazzCash ({INSTITUTE_INFO.paymentDetails.jazzcash.accountNumber})</option>
+                    <option value="EasyPaisa">EasyPaisa ({INSTITUTE_INFO.paymentDetails.easypaisa.accountNumber})</option>
+                    <option value="UBL Bank Transfer">UBL Bank Transfer ({INSTITUTE_INFO.paymentDetails.bankTransfer.accountNumber})</option>
+                    <option value="Cash at Campus">Cash Deposit at Campus</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Paid Amount (PKR) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="100"
+                    value={paymentData.paidAmount}
+                    onChange={(e) => setPaymentData({ ...paymentData, paidAmount: e.target.value })}
+                    placeholder="e.g. 10000"
+                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono tabular-nums focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Payment / Transaction ID (TID) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={paymentData.transactionId}
+                    onChange={(e) => setPaymentData({ ...paymentData, transactionId: e.target.value })}
+                    placeholder="e.g. TID-984512340"
+                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Sender Number / Account Name
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentData.senderAccount}
+                    onChange={(e) => setPaymentData({ ...paymentData, senderAccount: e.target.value })}
+                    placeholder="e.g. 0300-1234567"
+                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Payment Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={paymentData.paymentDate}
+                    onChange={(e) => setPaymentData({ ...paymentData, paymentDate: e.target.value })}
+                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Fee Paid Slip Image / PDF Upload */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Upload Fee Payment Receipt (JPG, PNG, PDF) *
+                </label>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+                  onChange={handleSlipUpload}
+                  className="hidden"
+                />
+
+                {!paymentData.slipImageDataUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full p-5 rounded-2xl border-2 border-dashed border-cyan-500/35 hover:border-cyan-400 bg-[#040c1b] hover:bg-[#06142d] transition-colors flex flex-col items-center justify-center gap-2 text-center cursor-pointer"
+                  >
+                    <Upload className="w-6 h-6 text-cyan-400" />
+                    <span className="text-xs font-semibold text-white">
+                      Click to upload Fee Paid Receipt (JPG, PNG, or PDF)
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      JPG, PNG or PDF (max 4.5 MB) · JazzCash / EasyPaisa / UBL Bank receipt
+                    </span>
+                  </button>
+                ) : (
+                  <div className="p-3.5 rounded-2xl bg-[#040c1b] border border-emerald-500/40 flex flex-col sm:flex-row items-center gap-4">
+                    {paymentData.receiptMimeType === 'application/pdf' ? (
+                      <div className="w-24 h-24 rounded-xl border border-cyan-500/40 bg-[#07152a] flex flex-col items-center justify-center text-cyan-300 shrink-0">
+                        <FileText className="w-8 h-8 mb-1" />
+                        <span className="text-[10px] font-mono font-bold">PDF RECEIPT</span>
+                      </div>
+                    ) : (
+                      <img
+                        src={paymentData.slipImageDataUrl}
+                        alt="Uploaded Fee Paid Slip"
+                        className="w-24 h-24 object-cover rounded-xl border border-slate-700 shrink-0"
+                      />
+                    )}
+                    <div className="flex-1 text-xs space-y-1 text-center sm:text-left">
+                      <p className="font-semibold text-emerald-300 flex items-center justify-center sm:justify-start gap-1.5">
+                        {paymentData.receiptMimeType === 'application/pdf' ? (
+                          <FileText className="w-4 h-4" />
+                        ) : (
+                          <FileImage className="w-4 h-4" />
+                        )}
+                        <span>Receipt Attached Ready for Google Drive &amp; Verification</span>
+                      </p>
+                      <p className="text-slate-400 truncate max-w-xs">{paymentData.slipFileName}</p>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="text-cyan-300 hover:text-cyan-200 font-semibold underline cursor-pointer"
+                      >
+                        Replace Receipt File
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Remarks / Additional Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={paymentData.notes}
+                  onChange={(e) => setPaymentData({ ...paymentData, notes: e.target.value })}
+                  placeholder="e.g. Paid full course fee / 1st installment"
+                  className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
+                />
+              </div>
+
+              {paymentError && (
+                <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200">
+                  {paymentError}
+                </div>
+              )}
+
+              <div className="pt-1 flex flex-col sm:flex-row items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStep('details')}
+                  className="w-full sm:w-auto px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
                   disabled={loading}
-                  className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 text-slate-950 font-bold text-sm shadow-[0_0_25px_rgba(251,191,36,0.35)] hover:shadow-[0_0_35px_rgba(251,191,36,0.55)] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
+                  className="w-full flex-1 py-3.5 px-6 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-slate-950 font-bold text-sm shadow-[0_0_25px_rgba(251,191,36,0.3)] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
                 >
                   {loading ? (
                     <span className="flex items-center gap-2">
-                      <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
-                      Submitting Application...
+                      <span className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
+                      Submitting Fee Proof &amp; Notifying Admin...
                     </span>
                   ) : (
                     <>
-                      <span>Submit Application</span>
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Submit Fee Proof &amp; Complete Admission</span>
                       <Send className="w-4 h-4" />
                     </>
                   )}
@@ -363,11 +1089,13 @@ export default function AdmissionModal({
               </div>
             </form>
           </div>
-        ) : (
-          /* Dynamic Confirmation & LMS Handover Screen */
+        )}
+
+        {/* STEP 3: CONFIRMATION & EMAIL NOTIFICATION STATUS */}
+        {step === 'submitted' && (
           <div className="py-4 text-center space-y-4">
-            <div className="w-16 h-16 mx-auto rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 shadow-[0_0_30px_rgba(16,185,129,0.3)]">
-              <CheckCircle2 className="w-9 h-9" />
+            <div className="w-16 h-16 mx-auto rounded-full bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-400">
+              <Clock className="w-9 h-9" />
             </div>
 
             <div className="space-y-1.5">
@@ -376,21 +1104,70 @@ export default function AdmissionModal({
                 <span>Your Student ID: <strong>{appId}</strong></span>
               </div>
               <h3 className="text-2xl font-bold font-display text-white mt-1">
-                Admission Enrolled Successfully!
+                Admission &amp; Fee Proof Submitted!
               </h3>
-              <p className="text-xs sm:text-sm text-cyan-200">
-                Your student profile has been created dynamically in the SkillAI LMS Portal.
+              <p className="text-xs sm:text-sm text-amber-200/95 max-w-md mx-auto">
+                Aap ki fee payment slip Admin ko verify karne ke liye bhej di gayi hai. Verification ke baad aap ko jald hi Student Panel (LMS) mein login access mil jayegi.
               </p>
             </div>
 
-            {/* Dynamic Student Card Preview */}
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-[#06152d] to-[#030914] border border-cyan-500/30 text-left text-xs space-y-2 max-w-lg mx-auto shadow-lg">
+            {/* Email & Google Sheets / Drive Sync Status Banner */}
+            <div className={`p-3.5 rounded-2xl border text-left text-xs max-w-lg mx-auto flex items-start gap-2.5 ${
+              emailStatus.sheetsSynced || emailStatus.delivered
+                ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                : 'bg-cyan-950/40 border-cyan-500/35 text-cyan-100'
+            }`}>
+              <Mail className="w-4 h-4 shrink-0 mt-0.5 text-cyan-300" />
+              <div className="space-y-1">
+                {emailStatus.sheetsSynced ? (
+                  <>
+                    <p className="font-bold text-white">
+                      Saved to SkillAI Student Database &amp; Google Drive
+                    </p>
+                    <p>
+                      Student ID <strong>{appId}</strong> recorded with status <strong>Pending Verification</strong>.
+                      {emailStatus.receiptFolderPath ? ` Folder: ${emailStatus.receiptFolderPath}.` : ''}
+                    </p>
+                    {emailStatus.driveReceiptUrl && (
+                      <a
+                        href={emailStatus.driveReceiptUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold underline"
+                      >
+                        <span>View Uploaded Receipt in Google Drive</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </>
+                ) : emailStatus.delivered ? (
+                  <>
+                    <p className="font-bold text-white">Confirmation Emails Dispatched</p>
+                    <p>
+                      Student confirmation sent to <strong>{formData.email}</strong> &amp; Admin follow-up alert sent to{' '}
+                      <strong>{emailStatus.adminTarget}</strong>.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-bold text-white">Queued for Admin Review ({emailStatus.adminTarget})</p>
+                    <p>
+                      Your Student ID <strong>{appId}</strong> and payment proof are recorded in the Admin queue. Configure Google Apps Script webhook URL in server environment to auto-sync rows to &ldquo;SkillAI Student Database&rdquo;.
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Admission & Payment Record Card */}
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-[#06152d] to-[#030914] border border-amber-500/35 text-left text-xs space-y-2 max-w-lg mx-auto shadow-lg">
               <div className="flex items-center justify-between pb-2 border-b border-slate-800">
                 <span className="text-[11px] font-bold text-cyan-400 uppercase tracking-wider">
-                  Official Admission Record
+                  Admission &amp; Payment Proof Record
                 </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">
-                  Active Enrollment
+                <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1">
+                  <CreditCard className="w-3.5 h-3.5" />
+                  Pending Verification
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2 text-xs">
@@ -399,56 +1176,66 @@ export default function AdmissionModal({
                   <span className="font-semibold text-white">{formData.fullName}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Father's Name:</span>
-                  <span className="font-semibold text-slate-200">{formData.fatherName}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px]">Enrolled Course:</span>
+                  <span className="text-slate-400 block text-[10px]">Selected Course:</span>
                   <span className="font-semibold text-cyan-300">{formData.course}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Batch Timing:</span>
-                  <span className="font-semibold text-amber-300">{formData.timing}</span>
+                  <span className="text-slate-400 block text-[10px]">Total / Paid / Remaining Fee:</span>
+                  <span className="font-semibold text-emerald-300 tabular-nums">
+                    PKR {totalCourseFee.toLocaleString()} / {parsedPaidAmount.toLocaleString()} / {computedRemainingFee.toLocaleString()}
+                  </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Mode of Learning:</span>
-                  <span className="text-slate-200">{formData.mode}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px]">Registered Contact:</span>
-                  <span className="text-slate-200">{formData.whatsappNumber}</span>
+                  <span className="text-slate-400 block text-[10px]">Method &amp; TID:</span>
+                  <span className="font-mono font-semibold text-amber-300">
+                    {paymentData.method} · {paymentData.transactionId}
+                  </span>
                 </div>
               </div>
               <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Portal Access:</span>
-                <span className="text-emerald-400 font-mono font-medium">Ready (ID: {appId})</span>
+                <span className="text-amber-300 font-mono font-medium inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3" />
+                  Pending Verification (ID: {appId})
+                </span>
               </div>
             </div>
 
-            {/* Action Buttons: 1. Direct Go to LMS Portal, 2. WhatsApp Confirm */}
-            <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
               <button
+                type="button"
                 onClick={handleOpenPortalFromModal}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-cyan-500 via-sky-400 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 font-extrabold text-xs shadow-[0_0_25px_rgba(6,182,212,0.4)] transition-all cursor-pointer transform hover:-translate-y-0.5"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-cyan-300 font-bold text-xs transition-all cursor-pointer"
               >
-                <UserCheck className="w-4 h-4 text-slate-950" />
-                <span>Open My Student Portal (LMS)</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-950" />
+                <UserCheck className="w-4 h-4 text-cyan-400" />
+                <span>Go to Portal Sign In</span>
+                <ArrowRight className="w-3.5 h-3.5 text-cyan-400" />
               </button>
 
               <a
                 href={getWhatsAppMessageUrl()}
                 target="_blank"
                 rel="noreferrer"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-md transition-all"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-md transition-all"
               >
                 <MessageCircle className="w-4 h-4" />
-                <span>Confirm on WhatsApp ({INSTITUTE_INFO.phone})</span>
+                <span>Send Slip on WhatsApp</span>
               </a>
 
+              {!emailStatus.delivered && (
+                <a
+                  href={getAdminMailtoUrl()}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-200 font-semibold text-xs transition-all"
+                >
+                  <Mail className="w-4 h-4" />
+                  <span>Notify Admin by Email</span>
+                </a>
+              )}
+
               <button
-                onClick={resetForm}
-                className="w-full sm:w-auto px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors"
+                type="button"
+                onClick={resetAndClose}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors cursor-pointer"
               >
                 Close
               </button>

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { ArrowRight, Sparkles, Brain, Cpu, Briefcase, CheckCircle2 } from 'lucide-react';
-import { LEARNING_PATHWAYS } from '../data/instituteData';
+import { websiteStore } from '../services/websiteStore';
 import { LearningPathway } from '../types';
 import TiltCard from './TiltCard';
 
@@ -13,7 +13,18 @@ export default function PathwaysSection({
   onOpenApplyModal,
   onExploreCourses
 }: PathwaysSectionProps) {
+  const [pathways, setPathways] = useState<LearningPathway[]>(() => websiteStore.getPathways());
   const [activePathway, setActivePathway] = useState<LearningPathway | null>(null);
+
+  useEffect(() => {
+    const sync = () => setPathways(websiteStore.getPathways());
+    window.addEventListener('skillai_data_updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('skillai_data_updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const getIcon = (iconName: string) => {
     switch (iconName) {
@@ -60,9 +71,9 @@ export default function PathwaysSection({
             </div>
           </div>
 
-          {/* Right Column: 4 Pathways Cards matching reference */}
+          {/* Right Column: Pathways Cards */}
           <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {LEARNING_PATHWAYS.map((pathway) => (
+            {pathways.map((pathway) => (
               <TiltCard key={pathway.id} maxTilt={6}>
                 <div
                   onClick={() => setActivePathway(pathway)}

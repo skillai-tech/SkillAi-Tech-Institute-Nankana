@@ -5,16 +5,37 @@ import {
   AutomationLog, 
   AdminRole,
   PortalStudent,
-  Course
+  Course,
+  AnnouncementItem
 } from '../types';
 import { COURSES, INSTITUTE_INFO } from '../data/instituteData';
 import { portalStore } from './portalStore';
+import {
+  checkRateLimit,
+  recordFailedAttempt,
+  clearRateLimit,
+  verifyPasswordHash,
+  hashPasswordPBKDF2,
+  createAdminSession,
+  clearAdminSession,
+  touchAdminSession,
+  validatePasswordStrength,
+  canPerformAdminAction
+} from './securityService';
 
 const APPLICATIONS_STORAGE_KEY = 'skillai_admin_applications_v1';
 const INSTRUCTORS_STORAGE_KEY = 'skillai_admin_instructors_v1';
 const CLASSES_STORAGE_KEY = 'skillai_admin_classes_v1';
+const COURSES_STORAGE_KEY = 'skillai_admin_courses_v1';
+const ANNOUNCEMENTS_STORAGE_KEY = 'skillai_admin_announcements_v1';
 const AUTOMATION_LOGS_KEY = 'skillai_admin_automation_logs_v1';
 const SETTINGS_STORAGE_KEY = 'skillai_admin_settings_v1';
+const ADMIN_AUTH_STORAGE_KEY = 'skillai_admin_auth_v1';
+const COURSES_PRICING_MIGRATION_KEY = 'skillai_courses_pricing_v2_2026';
+const DECEMBER_SPECIAL_MIGRATION_KEY = 'skillai_dec_special_2026_added_v1';
+
+const DEFAULT_ADMIN_EMAILS = ['skillaitechinstitute@gmail.com', 'zeeshan@skillai.pk', 'admin@skillai.pk'];
+const DEFAULT_ADMIN_PASSWORD_HASH = 'ebbd2f71e0d0d735cb60b4814b1028f306d4e2a4249c86f00030ec1d673d966a';
 
 // Seed Initial Applications
 const DEFAULT_APPLICATIONS: AdmissionApplication[] = [
@@ -203,6 +224,8 @@ class AdminStore {
   private applications: AdmissionApplication[] = [];
   private instructors: InstructorProfile[] = [];
   private scheduledClasses: ScheduledClassSession[] = [];
+  private courses: Course[] = [];
+  private announcements: AnnouncementItem[] = [];
   private automationLogs: AutomationLog[] = [];
   private activeRole: AdminRole = 'super-admin';
   private instituteSettings = {
@@ -235,6 +258,84 @@ class AdminStore {
       const cls = localStorage.getItem(CLASSES_STORAGE_KEY);
       this.scheduledClasses = cls ? JSON.parse(cls) : DEFAULT_CLASSES;
 
+      const crs = localStorage.getItem(COURSES_STORAGE_KEY);
+      if (crs) {
+        let parsedCourses: Course[] = JSON.parse(crs);
+        const alreadyMigrated = localStorage.getItem(COURSES_PRICING_MIGRATION_KEY) === '1';
+        if (!alreadyMigrated && Array.isArray(parsedCourses) && parsedCourses.length > 0) {
+          const keptFirstThreeIds = new Set([
+            'agentic-ai-automation',
+            'ai-chatbot-voice',
+            'python-programming',
+            'ai-automation-agentic-engineering-dec2026'
+          ]);
+          parsedCourses = parsedCourses.map((course, idx) => {
+            const isFirstThree = idx < 3 && keptFirstThreeIds.has(course.id);
+            const isLastCourse = course.id === 'ai-for-everyone';
+            const freshTemplate = COURSES.find((c) => c.id === course.id);
+
+            const nextCourse: Course = { ...course };
+            if (!isFirstThree && !keptFirstThreeIds.has(course.id)) {
+              nextCourse.fee = 'PKR 5,000 / month';
+              nextCourse.feePKR = 5000;
+            }
+            if (isLastCourse) {
+              nextCourse.duration = '3 Months';
+              if (freshTemplate) {
+                nextCourse.description = freshTemplate.description;
+                nextCourse.syllabus = freshTemplate.syllabus;
+              }
+            }
+            return nextCourse;
+          });
+          localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(parsedCourses));
+          localStorage.setItem(COURSES_PRICING_MIGRATION_KEY, '1');
+        }
+
+        const decSpecialMigrated = localStorage.getItem(DECEMBER_SPECIAL_MIGRATION_KEY) === '1';
+        if (!decSpecialMigrated && Array.isArray(parsedCourses)) {
+          const decTemplate = COURSES.find((c) => c.id === 'ai-automation-agentic-engineering-dec2026');
+          const alreadyHasDec = parsedCourses.some((c) => c.id === 'ai-automation-agentic-engineering-dec2026');
+          if (decTemplate && !alreadyHasDec) {
+            const deepIdx = parsedCourses.findIndex((c) => c.id === 'deep-learning');
+            const insertAt = deepIdx >= 0 ? deepIdx + 1 : parsedCourses.length;
+            parsedCourses = [
+              ...parsedCourses.slice(0, insertAt),
+              decTemplate,
+              ...parsedCourses.slice(insertAt)
+            ];
+            localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(parsedCourses));
+          }
+          localStorage.setItem(DECEMBER_SPECIAL_MIGRATION_KEY, '1');
+        }
+
+        this.courses = parsedCourses;
+      } else {
+        this.courses = COURSES;
+        localStorage.setItem(COURSES_PRICING_MIGRATION_KEY, '1');
+        localStorage.setItem(DECEMBER_SPECIAL_MIGRATION_KEY, '1');
+      }
+
+      const anns = localStorage.getItem(ANNOUNCEMENTS_STORAGE_KEY);
+      this.announcements = anns ? JSON.parse(anns) : [
+        {
+          id: 'ann-1',
+          title: 'Orientation & Class Timetable Announcement',
+          content: 'All enrolled students are requested to join the onboarding session this Sunday at 04:00 PM in Lab 1.',
+          date: 'Today',
+          author: 'Zeeshan Abdul Jabbar (SkillAI Administration)',
+          priority: 'high'
+        },
+        {
+          id: 'ann-2',
+          title: 'Free Weekend Workshop on Agentic AI & n8n Workflows',
+          content: 'Live interactive weekend workshop for all enrolled students with recorded access.',
+          date: 'Yesterday',
+          author: 'Sir Zeeshan',
+          priority: 'normal'
+        }
+      ];
+
       const logs = localStorage.getItem(AUTOMATION_LOGS_KEY);
       this.automationLogs = logs ? JSON.parse(logs) : DEFAULT_AUTOMATION_LOGS;
 
@@ -247,6 +348,7 @@ class AdminStore {
       this.applications = DEFAULT_APPLICATIONS;
       this.instructors = DEFAULT_INSTRUCTORS;
       this.scheduledClasses = DEFAULT_CLASSES;
+      this.courses = COURSES;
       this.automationLogs = DEFAULT_AUTOMATION_LOGS;
     }
   }
@@ -257,8 +359,11 @@ class AdminStore {
       localStorage.setItem(APPLICATIONS_STORAGE_KEY, JSON.stringify(this.applications));
       localStorage.setItem(INSTRUCTORS_STORAGE_KEY, JSON.stringify(this.instructors));
       localStorage.setItem(CLASSES_STORAGE_KEY, JSON.stringify(this.scheduledClasses));
+      localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(this.courses));
+      localStorage.setItem(ANNOUNCEMENTS_STORAGE_KEY, JSON.stringify(this.announcements));
       localStorage.setItem(AUTOMATION_LOGS_KEY, JSON.stringify(this.automationLogs));
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(this.instituteSettings));
+      window.dispatchEvent(new CustomEvent('skillai_data_updated'));
     } catch (e) {
       console.error('Error saving adminStore:', e);
     }
@@ -270,7 +375,18 @@ class AdminStore {
   }
 
   public setActiveRole(role: AdminRole) {
+    const prev = this.activeRole;
     this.activeRole = role;
+    touchAdminSession(role);
+    if (prev !== role) {
+      this.addAutomationLog({
+        event: 'Admin RBAC Role Switched',
+        source: 'Admin Header Role Switcher',
+        destination: 'Authorization Engine',
+        details: `Active operator view changed from "${prev}" to "${role}".`,
+        status: 'Success'
+      });
+    }
   }
 
   // Settings
@@ -283,27 +399,189 @@ class AdminStore {
     this.saveToStorage();
   }
 
+  // --- ADMIN AUTHENTICATION & SESSION ---
+  private getStoredAdminAuth(): { adminEmails: string[]; passwordHash: string } {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(ADMIN_AUTH_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.adminEmails) && typeof parsed.passwordHash === 'string') {
+            return parsed;
+          }
+        }
+      } catch (e) {
+        console.error('Error loading admin auth:', e);
+      }
+    }
+    return {
+      adminEmails: DEFAULT_ADMIN_EMAILS,
+      passwordHash: DEFAULT_ADMIN_PASSWORD_HASH
+    };
+  }
+
+  public getPrimaryAdminEmail(): string {
+    return this.getStoredAdminAuth().adminEmails[0] || 'skillaitechinstitute@gmail.com';
+  }
+
+  public signOutAdmin(): void {
+    clearAdminSession();
+  }
+
+  public async verifyAdminCredentials(
+    identifier: string,
+    password: string
+  ): Promise<{
+    ok: boolean;
+    reason?: 'invalid_email' | 'wrong_password' | 'rate_limited';
+    retryAfterSec?: number;
+    remainingAttempts?: number;
+  }> {
+    const rate = checkRateLimit('admin_login');
+    if (!rate.allowed) {
+      return { ok: false, reason: 'rate_limited', retryAfterSec: rate.retryAfterSec };
+    }
+
+    const cleanEmail = identifier.trim().toLowerCase();
+    const auth = this.getStoredAdminAuth();
+    const emailMatches = auth.adminEmails.some(e => e.toLowerCase() === cleanEmail);
+    if (!emailMatches) {
+      const attempt = recordFailedAttempt('admin_login', 5, 60 * 1000);
+      this.addAutomationLog({
+        event: 'Blocked Unauthorized Admin Sign-In Attempt',
+        source: 'Admin Sign-In Gate',
+        destination: 'Security Audit Log',
+        details: `Unrecognized email "${cleanEmail}" failed Admin credential check.${attempt.locked ? ' Temporary 60s lockout triggered.' : ''}`,
+        status: 'Failed'
+      });
+      if (attempt.locked) {
+        return { ok: false, reason: 'rate_limited', retryAfterSec: attempt.retryAfterSec };
+      }
+      return { ok: false, reason: 'invalid_email', remainingAttempts: attempt.remainingAttempts };
+    }
+
+    const check = await verifyPasswordHash(password, auth.passwordHash);
+    if (!check.valid) {
+      const attempt = recordFailedAttempt('admin_login', 5, 60 * 1000);
+      this.addAutomationLog({
+        event: 'Failed Admin Password Verification',
+        source: 'Admin Sign-In Gate',
+        destination: 'Security Audit Log',
+        details: `Invalid password attempt for ${cleanEmail}.${attempt.locked ? ' Temporary 60s lockout triggered.' : ''}`,
+        status: 'Failed'
+      });
+      if (attempt.locked) {
+        return { ok: false, reason: 'rate_limited', retryAfterSec: attempt.retryAfterSec };
+      }
+      return { ok: false, reason: 'wrong_password', remainingAttempts: attempt.remainingAttempts };
+    }
+
+    // Upgrade legacy SHA-256 credential transparently to salted PBKDF2-SHA256
+    if (check.needsUpgrade && typeof window !== 'undefined') {
+      const pbkdf2Hash = await hashPasswordPBKDF2(password);
+      localStorage.setItem(
+        ADMIN_AUTH_STORAGE_KEY,
+        JSON.stringify({ adminEmails: auth.adminEmails, passwordHash: pbkdf2Hash })
+      );
+    }
+
+    clearRateLimit('admin_login');
+    createAdminSession(cleanEmail, this.activeRole);
+
+    this.addAutomationLog({
+      event: 'Admin Session Authenticated',
+      source: 'Admin Sign-In Gate',
+      destination: 'Security Audit Log',
+      details: `Verified Admin sign-in for ${cleanEmail} (Role: ${this.activeRole}).`,
+      status: 'Success'
+    });
+
+    return { ok: true };
+  }
+
+  public async updateAdminCredentials(
+    currentPassword: string,
+    newEmail: string,
+    newPassword?: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!canPerformAdminAction(this.activeRole, 'manage_admin_credentials')) {
+      return { ok: false, error: 'Authorization Denied: Only Super Admin can modify Admin login credentials.' };
+    }
+
+    const auth = this.getStoredAdminAuth();
+    const currentCheck = await verifyPasswordHash(currentPassword, auth.passwordHash);
+    if (!currentCheck.valid) {
+      return { ok: false, error: 'Current Admin password is incorrect.' };
+    }
+
+    const cleanEmail = newEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { ok: false, error: 'Please enter a valid Admin email address.' };
+    }
+
+    let nextHash = auth.passwordHash;
+    if (newPassword && newPassword.trim().length > 0) {
+      const strength = validatePasswordStrength(newPassword.trim(), 8);
+      if (!strength.ok) {
+        return { ok: false, error: strength.error };
+      }
+      nextHash = await hashPasswordPBKDF2(newPassword.trim());
+    } else if (currentCheck.needsUpgrade) {
+      nextHash = await hashPasswordPBKDF2(currentPassword);
+    }
+
+    const updatedEmails = [cleanEmail, ...auth.adminEmails.filter(e => e.toLowerCase() !== cleanEmail)];
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(
+        ADMIN_AUTH_STORAGE_KEY,
+        JSON.stringify({ adminEmails: updatedEmails, passwordHash: nextHash })
+      );
+    }
+
+    this.addAutomationLog({
+      event: 'Admin Security Credentials Updated',
+      source: 'Admin Control Center Settings',
+      destination: 'Admin Authentication Store',
+      details: `Salted PBKDF2-SHA256 Admin credentials updated for ${cleanEmail}.`,
+      status: 'Success'
+    });
+
+    return { ok: true };
+  }
+
   // --- ADMISSIONS & APPLICATIONS ---
   public getApplications(): AdmissionApplication[] {
+    this.loadFromStorage();
     return this.applications;
   }
 
-  public addApplication(data: Omit<AdmissionApplication, 'id' | 'appliedDate' | 'status'>): AdmissionApplication {
+  public addApplication(
+    data: Omit<AdmissionApplication, 'id' | 'appliedDate' | 'status'> & {
+      status?: AdmissionApplication['status'];
+    }
+  ): AdmissionApplication {
+    this.loadFromStorage();
+    const status: AdmissionApplication['status'] = data.status || 'New';
     const newApp: AdmissionApplication = {
       id: `APP-2026-${Math.floor(100 + Math.random() * 900)}`,
       ...data,
       appliedDate: 'Today',
-      status: 'New'
+      status
     };
 
     this.applications.unshift(newApp);
 
     // Record automated integration event
+    const proofSummary = newApp.paymentProof
+      ? ` Fee Proof: PKR ${newApp.paymentProof.paidAmount.toLocaleString()} via ${newApp.paymentProof.method} (TID: ${newApp.paymentProof.transactionId}).`
+      : '';
     this.addAutomationLog({
-      event: 'Online Admission Form Submission',
-      source: 'SkillAI Website Admission Form',
-      destination: 'Admin Pipeline & Google Sheets',
-      details: `New application from ${newApp.fullName} for ${newApp.course}. Added to inquiry pipeline.`,
+      event: status === 'Pending Approval' ? 'New Admission & Fee Proof Received' : 'Online Admission Form Submission',
+      source: 'SkillAI Website Admission & Payment Window',
+      destination: 'Admin Verification Queue & Email Alert',
+      details: status === 'Pending Approval'
+        ? `Admission & fee proof from ${newApp.fullName} (${newApp.studentId || newApp.whatsapp}) for ${newApp.course}.${proofSummary} Login pending Admin verification.`
+        : `New application from ${newApp.fullName} for ${newApp.course}.${proofSummary}`,
       status: 'Success'
     });
 
@@ -312,6 +590,7 @@ class AdminStore {
   }
 
   public updateApplicationStatus(appId: string, status: AdmissionApplication['status'], notes?: string) {
+    this.loadFromStorage();
     const app = this.applications.find(a => a.id === appId);
     if (!app) return;
     app.status = status;
@@ -320,41 +599,189 @@ class AdminStore {
     this.saveToStorage();
   }
 
-  // 1-Click LMS Student Enrollment from Application
-  public enrollApplicationIntoLMS(appId: string): PortalStudent | null {
-    const app = this.applications.find(a => a.id === appId);
-    if (!app) return null;
+  public deleteApplication(appId: string) {
+    this.loadFromStorage();
+    this.applications = this.applications.filter(a => a.id !== appId);
+    this.saveToStorage();
+  }
 
-    const student = portalStore.enrollStudentFromAdmission({
-      fullName: app.fullName,
-      fatherName: app.fatherName,
-      whatsappNumber: app.whatsapp,
-      email: app.email,
-      city: app.city,
-      education: app.education,
-      course: app.course,
-      mode: app.mode,
-      timing: app.timing
-    });
+  // Approve either an application ID or a pending student ID
+  public approveStudentRequest(appIdOrStudentId: string): PortalStudent | null {
+    this.loadFromStorage();
+    const app = this.applications.find(a => a.id === appIdOrStudentId || a.studentId === appIdOrStudentId);
+    const students = portalStore.getAllStudents();
+    let student = students.find(
+      s =>
+        s.studentId === appIdOrStudentId ||
+        (app?.studentId && s.studentId === app.studentId) ||
+        (app && (s.whatsapp.replace(/\D/g, '') === app.whatsapp.replace(/\D/g, '') || s.email.toLowerCase() === app.email.toLowerCase()))
+    );
 
-    app.status = 'Enrolled';
-    app.notes = (app.notes ? app.notes + ' · ' : '') + `Enrolled in LMS with Student ID: ${student.studentId}`;
+    if (student) {
+      student = portalStore.approveStudent(student.studentId) || student;
+    } else if (app) {
+      student = portalStore.enrollStudentFromAdmission(
+        {
+          fullName: app.fullName,
+          fatherName: app.fatherName,
+          whatsappNumber: app.whatsapp,
+          email: app.email,
+          city: app.city,
+          education: app.education,
+          course: app.course,
+          mode: app.mode,
+          timing: app.timing,
+          paymentProof: app.paymentProof
+        },
+        { autoApprove: true, preferredStudentId: app.studentId }
+      );
+    }
 
-    // Add automation log
+    if (app && student) {
+      app.status = 'Enrolled';
+      app.studentId = student.studentId;
+      if (app.paymentProof) {
+        app.paymentProof = {
+          ...app.paymentProof,
+          verificationStatus: 'Verified',
+          verifiedAt: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+          verifiedBy: 'SkillAI Admin'
+        };
+      }
+      app.notes = `Fee Verified & Approved by Admin · LMS Login Active (ID: ${student.studentId})`;
+    }
+
+    if (student) {
+      this.addAutomationLog({
+        event: 'Admin Verified Payment & Approved Portal Access',
+        source: 'Admin Approval Queue',
+        destination: `LMS Portal (${student.studentId})`,
+        details: `${student.name} approved for ${student.enrolledCourse}. Fee proof verified and Student Portal login unlocked.`,
+        status: 'Success'
+      });
+
+      if (typeof fetch !== 'undefined' && student.email) {
+        fetch('/api/admissions/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventType: 'approved',
+            studentId: student.studentId,
+            fullName: student.name,
+            email: student.email,
+            course: student.enrolledCourse,
+            mode: student.enrolledCourses?.[0]?.mode || 'Online + Physical',
+            timing: student.enrolledCourses?.[0]?.timing || 'Evening'
+          })
+        }).catch(() => {});
+      }
+    }
+
+    this.saveToStorage();
+    return student || null;
+  }
+
+  public rejectStudentRequest(appIdOrStudentId: string) {
+    this.loadFromStorage();
+    const app = this.applications.find(a => a.id === appIdOrStudentId || a.studentId === appIdOrStudentId);
+    const students = portalStore.getAllStudents();
+    const student = students.find(
+      s =>
+        s.studentId === appIdOrStudentId ||
+        (app?.studentId && s.studentId === app.studentId)
+    );
+
+    if (student) {
+      portalStore.rejectStudent(student.studentId);
+    }
+    if (app) {
+      app.status = 'Rejected';
+      if (app.paymentProof) {
+        app.paymentProof = {
+          ...app.paymentProof,
+          verificationStatus: 'Rejected'
+        };
+      }
+      app.notes = 'Registration / payment verification rejected by Admin.';
+    }
+
     this.addAutomationLog({
-      event: 'Direct Admission -> Student LMS Account Created',
-      source: 'Admin Pipeline 1-Click Enroll',
-      destination: `LMS Portal (${student.studentId}) & WhatsApp Welcome Notification`,
-      details: `${student.name} enrolled in ${student.enrolledCourse}. Roll No: ${student.studentId}. WhatsApp alert queued.`,
+      event: 'Student Sign-Up Request Rejected',
+      source: 'Admin Approval Queue',
+      destination: 'Student Access Control',
+      details: `Rejected sign-up request for ${student?.name || app?.fullName || appIdOrStudentId}.`,
       status: 'Success'
     });
 
     this.saveToStorage();
+  }
+
+  public freezeStudentAccount(studentId: string, reason: string): PortalStudent | null {
+    const student = portalStore.freezeStudent(studentId, reason);
+    if (student) {
+      this.addAutomationLog({
+        event: 'Student Account Frozen by Admin',
+        source: 'Admin Control Center',
+        destination: `LMS Portal (${student.studentId})`,
+        details: `${student.name} frozen. Reason: ${student.freezeReason}. Portal login blocked until unfrozen.`,
+        status: 'Success'
+      });
+      this.saveToStorage();
+    }
     return student;
+  }
+
+  public unfreezeStudentAccount(studentId: string): PortalStudent | null {
+    const student = portalStore.unfreezeStudent(studentId);
+    if (student) {
+      this.addAutomationLog({
+        event: 'Student Account Unfrozen / Reactivated',
+        source: 'Admin Control Center',
+        destination: `LMS Portal (${student.studentId})`,
+        details: `${student.name} unfrozen and portal access restored.`,
+        status: 'Success'
+      });
+      this.saveToStorage();
+    }
+    return student;
+  }
+
+  public resetStudentPasswordByAdmin(studentId: string, newPassword: string): PortalStudent | null {
+    const student = portalStore.resetStudentPassword(studentId, newPassword);
+    if (student) {
+      this.addAutomationLog({
+        event: 'Student Password Reset by Admin',
+        source: 'Admin Control Center',
+        destination: `LMS Portal (${student.studentId})`,
+        details: `Password reset completed for ${student.name} (${student.studentId}).`,
+        status: 'Success'
+      });
+      this.saveToStorage();
+    }
+    return student;
+  }
+
+  public recordStudentResetRequest(student: PortalStudent, method: 'self-reset' | 'admin-request') {
+    this.addAutomationLog({
+      event: method === 'self-reset' ? 'Student Self-Reset Password' : 'Student Password Reset Requested',
+      source: 'Student Portal Recovery',
+      destination: method === 'self-reset' ? `LMS Portal (${student.studentId})` : 'Admin Support Queue',
+      details:
+        method === 'self-reset'
+          ? `${student.name} (${student.studentId}) verified identity and reset their own portal password.`
+          : `${student.name} (${student.studentId}) requested Admin assistance to reset forgotten password.`,
+      status: 'Success'
+    });
+  }
+
+  // 1-Click LMS Student Enrollment / Approval from Application
+  public enrollApplicationIntoLMS(appId: string): PortalStudent | null {
+    return this.approveStudentRequest(appId);
   }
 
   // --- INSTRUCTORS ---
   public getInstructors(): InstructorProfile[] {
+    this.loadFromStorage();
     return this.instructors;
   }
 
@@ -382,6 +809,7 @@ class AdminStore {
 
   // --- CLASSES & SCHEDULE ---
   public getScheduledClasses(): ScheduledClassSession[] {
+    this.loadFromStorage();
     return this.scheduledClasses;
   }
 
@@ -472,10 +900,89 @@ class AdminStore {
     });
   }
 
-  // --- ANNOUNCEMENTS ---
-  public broadcastAnnouncement(title: string, content: string, priority: 'normal' | 'high' = 'normal', targetCourse?: string) {
+  // --- COURSES & PROGRAMS CRUD ---
+  public getCourses(): Course[] {
+    this.loadFromStorage();
+    return this.courses;
+  }
+
+  public addCourse(data: Partial<Course>): Course {
+    const id = data.id || `course-${Date.now()}`;
+    const feePKR = data.feePKR || (typeof data.fee === 'string' ? parseInt(data.fee.replace(/\D/g, '') || '15000', 10) : 15000);
+    const newCourse: Course = {
+      id,
+      title: data.title || 'New Skill Program',
+      tagline: data.tagline || 'Master Future-Ready Skills',
+      description: data.description || 'Comprehensive hands-on training with real-world projects.',
+      duration: data.duration || '3 Months',
+      level: data.level || 'Beginner to Advanced',
+      iconName: data.iconName || 'Bot',
+      category: data.category || 'ai',
+      categoryLabel: data.categoryLabel || 'AI & Automation',
+      color: data.color || 'from-cyan-500 to-blue-600',
+      popular: data.popular ?? false,
+      mode: data.mode || 'Physical + Online Live',
+      fee: data.fee || `PKR ${feePKR.toLocaleString()}`,
+      feePKR,
+      theoryPercentage: data.theoryPercentage || 30,
+      practicalPercentage: data.practicalPercentage || 70,
+      skillsList: data.skillsList && data.skillsList.length > 0 ? data.skillsList : ['Python', 'Practical APIs', 'Portfolio Project'],
+      realProjects: data.realProjects && data.realProjects.length > 0 ? data.realProjects : ['Live Capstone Project'],
+      syllabus: data.syllabus && data.syllabus.length > 0 ? data.syllabus : [
+        { week: 'Week 1-2', title: 'Fundamentals & Setup', topics: ['Environment setup', 'Core concepts'] },
+        { week: 'Week 3-6', title: 'Core Practical Skills', topics: ['Hands-on modules', 'API workflows'] },
+        { week: 'Week 7-12', title: 'Real-World Project & Launch', topics: ['Portfolio project', 'Client delivery'] }
+      ],
+      prerequisites: data.prerequisites || 'Basic computer literacy. No coding prerequisite.',
+      certification: data.certification || 'SkillAI Institute Verified Completion Certificate'
+    };
+
+    this.courses.unshift(newCourse);
+    this.addAutomationLog({
+      event: 'New Course Program Added',
+      source: 'Admin Course Manager',
+      destination: 'Course Catalog & Website',
+      details: `Created new course "${newCourse.title}" (${newCourse.duration}, ${newCourse.fee}).`,
+      status: 'Success'
+    });
+    this.saveToStorage();
+    return newCourse;
+  }
+
+  public updateCourse(id: string, updates: Partial<Course>): Course | null {
+    const course = this.courses.find(c => c.id === id);
+    if (!course) return null;
+    if (updates.fee && !updates.feePKR) {
+      updates.feePKR = parseInt(updates.fee.replace(/\D/g, '') || '0', 10);
+    }
+    Object.assign(course, updates);
+    this.saveToStorage();
+    return course;
+  }
+
+  public deleteCourse(id: string): boolean {
+    const initialLen = this.courses.length;
+    this.courses = this.courses.filter(c => c.id !== id);
+    this.addAutomationLog({
+      event: 'Course Program Deleted',
+      source: 'Admin Course Manager',
+      destination: 'Course Catalog',
+      details: `Removed course ID ${id} from catalog.`,
+      status: 'Success'
+    });
+    this.saveToStorage();
+    return this.courses.length < initialLen;
+  }
+
+  // --- ANNOUNCEMENTS CRUD ---
+  public getAnnouncements(): AnnouncementItem[] {
+    this.loadFromStorage();
+    return this.announcements;
+  }
+
+  public broadcastAnnouncement(title: string, content: string, priority: 'normal' | 'high' = 'normal', targetCourse?: string): AnnouncementItem {
     const students = portalStore.getAllStudents();
-    const newAnn = {
+    const newAnn: AnnouncementItem = {
       id: `ann-${Date.now()}`,
       title,
       content,
@@ -483,6 +990,8 @@ class AdminStore {
       author: `${this.instituteSettings.ceo} (SkillAI Administration)`,
       priority
     };
+
+    this.announcements.unshift(newAnn);
 
     students.forEach(s => {
       if (!targetCourse || targetCourse === 'All' || s.enrolledCourse.toLowerCase().includes(targetCourse.toLowerCase())) {
@@ -505,6 +1014,20 @@ class AdminStore {
       details: `"${title}" sent to ${students.length} student portals.`,
       status: 'Success'
     });
+    this.saveToStorage();
+    return newAnn;
+  }
+
+  public updateAnnouncement(id: string, updates: Partial<AnnouncementItem>) {
+    const ann = this.announcements.find(a => a.id === id);
+    if (!ann) return;
+    Object.assign(ann, updates);
+    this.saveToStorage();
+  }
+
+  public deleteAnnouncement(id: string) {
+    this.announcements = this.announcements.filter(a => a.id !== id);
+    this.saveToStorage();
   }
 
   // --- AUTOMATION LOGS ---
@@ -528,17 +1051,26 @@ class AdminStore {
     let totalFees = 0;
     let collectedFees = 0;
     let pendingFees = 0;
+    let paidCount = 0;
+    let pendingCount = 0;
 
     students.forEach(s => {
-      totalFees += s.feeRecord?.totalFee || 15000;
+      totalFees += s.feeRecord?.totalFee || 0;
       collectedFees += s.feeRecord?.paidAmount || 0;
       pendingFees += s.feeRecord?.remainingAmount || 0;
+      if (s.feeStatus === 'Paid') {
+        paidCount++;
+      } else {
+        pendingCount++;
+      }
     });
 
     return {
-      totalFees: Math.max(750000, totalFees),
-      collectedFees: Math.max(610000, collectedFees),
-      pendingFees: Math.max(140000, pendingFees),
+      totalFees,
+      collectedFees,
+      pendingFees,
+      paidCount,
+      pendingCount,
       totalStudents: students.length,
       averageFeePerStudent: Math.round(totalFees / Math.max(1, students.length))
     };

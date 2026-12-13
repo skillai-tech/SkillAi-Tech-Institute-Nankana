@@ -15,30 +15,78 @@ import {
   ExternalLink,
   CheckCircle2,
   XCircle,
-  Eye
+  Eye,
+  KeyRound,
+  FileText
 } from 'lucide-react';
-import { PortalStudent } from '../../types';
+import { PortalStudent, InstructorProfile, Course, ScheduledClassSession, FeePaymentProof } from '../../types';
 import { AdminTab } from './AdminSidebar';
+import { portalStore } from '../../services/portalStore';
+import { sanitizeReceiptUrl } from '../../services/securityService';
 
 interface AdminDashboardOverviewProps {
   students: PortalStudent[];
-  totalStudentsCount: number;
+  instructors: InstructorProfile[];
+  courses: Course[];
+  classes: ScheduledClassSession[];
+  financials: {
+    totalFees: number;
+    collectedFees: number;
+    pendingFees: number;
+    totalStudents?: number;
+    averageFeePerStudent?: number;
+    paidCount?: number;
+    pendingCount?: number;
+  };
   onNavigateTab: (tab: AdminTab) => void;
   onOpenAddStudent: () => void;
   onOpenMarkAttendance: () => void;
   onOpenRecordFee: () => void;
   onSelectStudentDetail: (student: PortalStudent) => void;
+  pendingStudents?: PortalStudent[];
+  onApproveStudent?: (studentId: string) => void;
+  onRejectStudent?: (studentId: string) => void;
+  onInspectPaymentSlip?: (payload: { targetId: string; studentName: string; studentId?: string; course: string; proof: FeePaymentProof; canApprove: boolean }) => void;
+  passwordResetStudents?: PortalStudent[];
+  onOpenResetPassword?: (student: PortalStudent) => void;
 }
 
 export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
   students,
-  totalStudentsCount,
+  instructors,
+  courses,
+  classes,
+  financials,
   onNavigateTab,
   onOpenAddStudent,
   onOpenMarkAttendance,
   onOpenRecordFee,
-  onSelectStudentDetail
+  onSelectStudentDetail,
+  pendingStudents = [],
+  onApproveStudent,
+  onRejectStudent,
+  onInspectPaymentSlip,
+  passwordResetStudents = [],
+  onOpenResetPassword
 }) => {
+  // Live dynamic calculations
+  const approvedStudents = students.filter(s => s.approvalStatus !== 'pending' && s.approvalStatus !== 'rejected');
+  const totalStudents = approvedStudents.length;
+  const totalInstructors = instructors.length;
+  const totalCourses = courses.length;
+  const totalClasses = classes.length;
+
+  const avgAttendance = approvedStudents.length > 0 
+    ? Math.round(approvedStudents.reduce((acc, s) => acc + (s.attendancePercent || 0), 0) / approvedStudents.length)
+    : 92;
+
+  const pendingSubmissions = approvedStudents
+    .flatMap(s => portalStore.getAssignmentsForStudent(s))
+    .filter(a => a.status === 'Submitted' || a.status === 'Pending').length;
+
+  const feeClearedCount = approvedStudents.filter(s => s.feeStatus === 'Paid').length;
+  const pendingFeeStudentsCount = approvedStudents.filter(s => s.feeStatus !== 'Paid').length;
+
   return (
     <div className="space-y-6">
       {/* Welcome Banner */}
@@ -52,7 +100,7 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
             Welcome to SkillAI Admin 👋
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl">
-            Real-time control over students, admissions pipeline, physical/online class schedules, automated fee ledgers, and n8n webhooks.
+            Live database dashboard with real-time reactive sync across students, courses, faculty, fee ledgers, and timetable schedules.
           </p>
         </div>
 
@@ -82,7 +130,191 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
         </div>
       </div>
 
-      {/* 8 Summary Cards matching user specification */}
+      {/* Pending Student Sign-Up Approvals Queue */}
+      {pendingStudents.length > 0 && (
+        <div className="p-5 rounded-3xl bg-gradient-to-r from-amber-950/50 via-[#09182e] to-[#061226] border border-amber-500/40 shadow-xl space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-amber-500/20">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300">
+                <Clock className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <span>Pending Student Approval Requests</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-400 text-slate-950 font-extrabold">
+                    {pendingStudents.length} Waiting
+                  </span>
+                </h3>
+                <p className="text-[11px] text-amber-200/80">
+                  These students have signed up and cannot log in until Admin approves their request.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => onNavigateTab('admissions')}
+              className="text-xs text-amber-300 hover:text-amber-200 font-semibold hover:underline self-start sm:self-auto cursor-pointer"
+            >
+              Open Full Approvals Queue →
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {pendingStudents.map((s) => {
+              const safeSlip = sanitizeReceiptUrl(s.paymentProof?.slipImageDataUrl);
+              const isPdfSlip =
+                s.paymentProof?.receiptMimeType === 'application/pdf' ||
+                safeSlip.startsWith('data:application/pdf');
+              return (
+                <div
+                  key={s.studentId}
+                  className="p-3.5 rounded-2xl bg-[#030914]/90 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-start gap-3">
+                    {safeSlip && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspectPaymentSlip?.({
+                            targetId: s.studentId,
+                            studentName: s.name,
+                            studentId: s.studentId,
+                            course: s.enrolledCourse,
+                            proof: s.paymentProof!,
+                            canApprove: true
+                          })
+                        }
+                        className="shrink-0 rounded-lg overflow-hidden border border-amber-500/40 hover:border-cyan-400 cursor-pointer"
+                        title="Click to inspect fee receipt"
+                      >
+                        {isPdfSlip ? (
+                          <div className="w-12 h-12 bg-[#07152a] flex flex-col items-center justify-center text-cyan-300">
+                            <FileText className="w-4 h-4" />
+                            <span className="text-[8px] font-mono font-bold mt-0.5">PDF</span>
+                          </div>
+                        ) : (
+                          <img src={safeSlip} alt={`Fee slip for ${s.name}`} className="w-12 h-12 object-cover" />
+                        )}
+                      </button>
+                    )}
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-white text-sm">{s.name}</span>
+                        <span className="font-mono text-[11px] text-cyan-300">{s.studentId}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                          Pending Approval
+                        </span>
+                      </div>
+                      <p className="text-slate-300 text-[11px] mt-0.5">
+                        {s.enrolledCourse} · 📞 {s.whatsapp} · ✉️ {s.email}
+                      </p>
+                      {s.paymentProof && (
+                        <p className="text-[11px] text-emerald-300 mt-1 font-mono">
+                          Paid: PKR {s.paymentProof.paidAmount.toLocaleString()} ({s.paymentProof.method}) · TID: {s.paymentProof.transactionId}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {s.paymentProof && onInspectPaymentSlip && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspectPaymentSlip({
+                            targetId: s.studentId,
+                            studentName: s.name,
+                            studentId: s.studentId,
+                            course: s.enrolledCourse,
+                            proof: s.paymentProof!,
+                            canApprove: true
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-cyan-500/30 text-cyan-300 font-semibold text-xs inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>View Slip</span>
+                      </button>
+                    )}
+                    {onApproveStudent && (
+                      <button
+                        onClick={() => onApproveStudent(s.studentId)}
+                        className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-bold text-xs shadow-md flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{s.paymentProof ? 'Verify & Approve' : 'Approve Student'}</span>
+                      </button>
+                    )}
+                    {onRejectStudent && (
+                      <button
+                        onClick={() => onRejectStudent(s.studentId)}
+                        className="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-300 hover:text-white font-semibold text-xs flex items-center gap-1 cursor-pointer"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Reject</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Password Reset Requests Queue */}
+      {passwordResetStudents.length > 0 && (
+        <div className="p-5 rounded-3xl bg-gradient-to-r from-cyan-950/60 via-[#09182e] to-[#061226] border border-cyan-500/40 shadow-xl space-y-3">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-cyan-500/20">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300">
+                <KeyRound className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <span>Forgot Password Reset Requests</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-cyan-400 text-slate-950 font-extrabold">
+                    {passwordResetStudents.length} Requested
+                  </span>
+                </h3>
+                <p className="text-[11px] text-cyan-200/80">
+                  Students who forgot their password requested Admin reset credentials.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {passwordResetStudents.map((s) => (
+              <div
+                key={s.studentId}
+                className="p-3.5 rounded-2xl bg-[#030914]/90 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-white text-sm">{s.name}</span>
+                    <span className="font-mono text-[11px] text-cyan-300">{s.studentId}</span>
+                  </div>
+                  <p className="text-slate-300 text-[11px] mt-0.5">
+                    {s.enrolledCourse} · 📞 {s.whatsapp} · ✉️ {s.email}
+                  </p>
+                </div>
+
+                {onOpenResetPassword && (
+                  <button
+                    onClick={() => onOpenResetPassword(s)}
+                    className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-slate-950 font-bold text-xs shadow-md inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Reset & Send Password</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 8 Live Dynamic Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
         {/* Total Students */}
         <div 
@@ -94,10 +326,13 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
             <Users className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-white font-display">
-            {totalStudentsCount || 528}
+            {totalStudents < 10 ? `0${totalStudents}` : totalStudents}
           </div>
           <span className="text-[11px] text-cyan-300 flex items-center gap-1 mt-1">
-            <span className="text-emerald-400 font-bold">+18 this month</span> · Active
+            <span className="text-emerald-400 font-bold">{feeClearedCount} Cleared</span>
+            {students.filter(s => s.isFrozen).length > 0 && (
+              <span className="text-sky-300 font-semibold">· {students.filter(s => s.isFrozen).length} Frozen</span>
+            )}
           </span>
         </div>
 
@@ -111,10 +346,10 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
             <BookOpen className="w-4 h-4 text-blue-400 group-hover:scale-110 transition-transform" />
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-white font-display">
-            12
+            {totalCourses < 10 ? `0${totalCourses}` : totalCourses}
           </div>
           <span className="text-[11px] text-blue-300 flex items-center gap-1 mt-1">
-            AI, Full Stack, Python & Data
+            {totalCourses} Programs Published
           </span>
         </div>
 
@@ -128,10 +363,10 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
             <Clock className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-emerald-400 font-display">
-            92%
+            {avgAttendance}%
           </div>
           <span className="text-[11px] text-slate-400 flex items-center gap-1 mt-1">
-            🟢 46 Present · 🔴 4 Absent
+            🟢 Average Class Presence
           </span>
         </div>
 
@@ -144,11 +379,11 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
             <span>Fees Collected</span>
             <CreditCard className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-amber-400 font-display">
-            PKR 610,000
+          <div className="text-2xl sm:text-3xl font-extrabold text-amber-400 font-display truncate">
+            PKR {financials.collectedFees.toLocaleString()}
           </div>
-          <span className="text-[11px] text-amber-300/80 flex items-center gap-1 mt-1">
-            Of Total PKR 750,000
+          <span className="text-[11px] text-amber-300/80 flex items-center gap-1 mt-1 truncate">
+            Of Total PKR {financials.totalFees.toLocaleString()}
           </span>
         </div>
 
@@ -161,11 +396,11 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
             <span>Pending Fees</span>
             <AlertCircle className="w-4 h-4 text-rose-400 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-rose-400 font-display">
-            PKR 140,000
+          <div className="text-2xl sm:text-3xl font-extrabold text-rose-400 font-display truncate">
+            PKR {financials.pendingFees.toLocaleString()}
           </div>
           <span className="text-[11px] text-rose-300 flex items-center gap-1 mt-1">
-            Installments due this week
+            {pendingFeeStudentsCount} Installments Pending
           </span>
         </div>
 
@@ -175,14 +410,14 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
           className="p-4 rounded-2xl bg-gradient-to-b from-[#08182f] to-[#040e1e] border border-cyan-500/25 hover:border-cyan-400/50 shadow-lg cursor-pointer transition-all group"
         >
           <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>Today's Classes</span>
+            <span>Classes & Sessions</span>
             <Calendar className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-white font-display">
-            03 Sessions
+            {totalClasses < 10 ? `0${totalClasses}` : totalClasses} Sessions
           </div>
           <span className="text-[11px] text-indigo-300 flex items-center gap-1 mt-1">
-            Lab 1, Lab 2 & Live Zoom
+            Active Timetable Slots
           </span>
         </div>
 
@@ -196,10 +431,10 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
             <GraduationCap className="w-4 h-4 text-sky-400 group-hover:scale-110 transition-transform" />
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-white font-display">
-            03 Faculty
+            {totalInstructors < 10 ? `0${totalInstructors}` : totalInstructors} Faculty
           </div>
           <span className="text-[11px] text-sky-300 flex items-center gap-1 mt-1">
-            Lead: Zeeshan Abdul Jabbar
+            {totalInstructors} Certified Trainers
           </span>
         </div>
 
@@ -209,14 +444,14 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({
           className="p-4 rounded-2xl bg-gradient-to-b from-[#08182f] to-[#040e1e] border border-cyan-500/25 hover:border-cyan-400/50 shadow-lg cursor-pointer transition-all group"
         >
           <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>Pending Submissions</span>
+            <span>Assignments Queue</span>
             <FileCheck2 className="w-4 h-4 text-purple-400 group-hover:scale-110 transition-transform" />
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-purple-400 font-display">
-            04 To Review
+            {pendingSubmissions < 10 ? `0${pendingSubmissions}` : pendingSubmissions} Submissions
           </div>
           <span className="text-[11px] text-purple-300 flex items-center gap-1 mt-1">
-            Ready for grading & feedback
+            Live Student Submissions
           </span>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import React from 'react';
-import { Search, Bell, Shield, User, ExternalLink, X, RefreshCw } from 'lucide-react';
+import { Search, Shield, ExternalLink, X, LogOut } from 'lucide-react';
 import { AdminRole } from '../../types';
+import { SkillAILogo } from '../SkillAILogo';
 
 interface AdminHeaderProps {
   activeRole: AdminRole;
@@ -8,6 +9,7 @@ interface AdminHeaderProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onClose: () => void;
+  onSignOut?: () => void;
   onOpenStudentPortal: () => void;
   unreadCount?: number;
 }
@@ -18,18 +20,14 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   searchQuery,
   onSearchChange,
   onClose,
-  onOpenStudentPortal,
-  unreadCount = 4
+  onSignOut,
+  onOpenStudentPortal
 }) => {
   return (
     <header className="px-4 py-3 bg-[#030914] border-b border-cyan-500/25 flex items-center justify-between shrink-0 text-slate-100">
       {/* Brand */}
       <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-600 via-sky-500 to-blue-600 p-[2px] shadow-[0_0_15px_rgba(6,182,212,0.4)]">
-          <div className="w-full h-full bg-[#030914] rounded-[10px] flex items-center justify-center font-display font-extrabold text-cyan-400 text-lg">
-            S
-          </div>
-        </div>
+        <SkillAILogo size="sm" showText={false} />
         <div>
           <div className="flex items-center gap-2">
             <span className="font-extrabold text-white text-sm sm:text-base font-display tracking-wide">
@@ -88,14 +86,25 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           <span>Student LMS</span>
         </button>
 
+        {/* Sign Out / Lock Admin */}
+        {onSignOut && (
+          <button
+            onClick={onSignOut}
+            className="px-2.5 py-1.5 rounded-xl bg-amber-950/60 hover:bg-amber-900/60 border border-amber-500/40 text-amber-300 hover:text-white transition-all text-xs font-semibold flex items-center gap-1 cursor-pointer"
+            title="Sign Out Admin"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Lock</span>
+          </button>
+        )}
+
         {/* Close Admin Dashboard */}
         <button
           onClick={onClose}
-          className="p-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 hover:text-white transition-all text-xs font-bold flex items-center gap-1"
+          className="p-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 hover:text-white transition-all text-xs font-bold flex items-center gap-1 cursor-pointer"
           title="Exit Admin Panel"
         >
           <X className="w-4 h-4" />
-          <span className="hidden sm:inline">Exit</span>
         </button>
       </div>
     </header>

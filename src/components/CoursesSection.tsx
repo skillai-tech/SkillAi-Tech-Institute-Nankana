@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   Bot, 
   MessageSquare, 
@@ -16,9 +16,11 @@ import {
   Brain,
   Cpu
 } from 'lucide-react';
-import { COURSES } from '../data/instituteData';
+import { adminStore } from '../services/adminStore';
+import { DECEMBER_SPECIAL_PROGRAM } from '../data/instituteData';
 import { Course } from '../types';
 import TiltCard from './TiltCard';
+import DecemberCountdown from './DecemberCountdown';
 
 interface CoursesSectionProps {
   onSelectCourse: (course: Course) => void;
@@ -29,7 +31,18 @@ export default function CoursesSection({
   onSelectCourse,
   onOpenApplyModalWithCourse
 }: CoursesSectionProps) {
+  const [courses, setCourses] = useState<Course[]>(() => adminStore.getCourses());
   const [activeCategory, setActiveCategory] = useState<'all' | 'ai' | 'development' | 'data' | 'digital'>('all');
+
+  useEffect(() => {
+    const sync = () => setCourses(adminStore.getCourses());
+    window.addEventListener('skillai_data_updated', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('skillai_data_updated', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const getIcon = (iconName: string) => {
     switch (iconName) {
@@ -69,7 +82,7 @@ export default function CoursesSection({
     { id: 'digital', label: 'Digital Skills' }
   ];
 
-  const filteredCourses = COURSES.filter((course) => {
+  const filteredCourses = courses.filter((course) => {
     if (activeCategory === 'all') return true;
     return course.category === activeCategory;
   });
@@ -115,65 +128,110 @@ export default function CoursesSection({
 
         {/* Course Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredCourses.map((course) => (
-            <TiltCard key={course.id} maxTilt={6} className="h-full">
-              <div className="group h-full rounded-3xl bg-gradient-to-b from-[#08182d] to-[#040e1e] border border-cyan-500/20 hover:border-cyan-400/50 p-6 flex flex-col justify-between shadow-xl transition-all duration-300 hover:shadow-[0_10px_35px_rgba(6,182,212,0.2)]">
-                <div>
-                  {/* Top Bar: Icon, Category & Popular Badge */}
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="w-11 h-11 rounded-2xl bg-[#030914] border border-cyan-500/30 flex items-center justify-center shadow-md group-hover:scale-105 group-hover:border-cyan-400 transition-all">
-                      {getIcon(course.iconName)}
+          {filteredCourses.map((course) => {
+            const isNewLaunchCourse =
+              course.id === DECEMBER_SPECIAL_PROGRAM.courseId ||
+              course.title === DECEMBER_SPECIAL_PROGRAM.title;
+
+            return (
+              <TiltCard key={course.id} maxTilt={6} className="h-full">
+                <div
+                  className={`group relative overflow-hidden h-full rounded-3xl p-6 flex flex-col justify-between transition-all duration-300 ${
+                    isNewLaunchCourse
+                      ? 'bg-gradient-to-b from-[#0b1f3d] via-[#07152a] to-[#040d1d] border border-amber-400/55 shadow-[0_12px_40px_rgba(245,158,11,0.18)] skillai-float-card'
+                      : 'bg-gradient-to-b from-[#08182d] to-[#040e1e] border border-cyan-500/20 hover:border-cyan-400/50 shadow-xl hover:shadow-[0_10px_35px_rgba(6,182,212,0.2)]'
+                  }`}
+                >
+                  {isNewLaunchCourse && (
+                    <div className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-amber-300/10 to-transparent skillai-shimmer-sweep" />
+                  )}
+
+                  <div className="relative z-10">
+                    {/* Top Bar: Icon & Clean Category Label */}
+                    <div className="flex items-center justify-between gap-2 mb-4">
+                      <div
+                        className={`w-11 h-11 rounded-2xl bg-[#030914] border flex items-center justify-center shadow-md group-hover:scale-105 transition-all ${
+                          isNewLaunchCourse
+                            ? 'border-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.22)]'
+                            : 'border-cyan-500/30 group-hover:border-cyan-400'
+                        }`}
+                      >
+                        {getIcon(course.iconName)}
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] font-medium text-right">
+                        {isNewLaunchCourse ? (
+                          <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-amber-300">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>New Course</span>
+                          </span>
+                        ) : (
+                          <>
+                            <span className="text-slate-400 uppercase tracking-wider font-mono text-[10px]">
+                              {course.categoryLabel}
+                            </span>
+                            {course.popular && (
+                              <>
+                                <span className="text-slate-600" aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-1 text-cyan-300 text-[10px] font-semibold">
+                                  <TrendingUp className="w-2.5 h-2.5" />
+                                  <span>Featured</span>
+                                </span>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-300">
-                        {course.categoryLabel}
-                      </span>
-                      {course.popular && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 text-[10px] font-semibold">
-                          <TrendingUp className="w-2.5 h-2.5" />
-                          Featured
+
+                    {/* Title & Tagline */}
+                    <h3
+                      className={`text-lg sm:text-xl font-bold font-display mb-1.5 transition-colors ${
+                        isNewLaunchCourse
+                          ? 'text-white group-hover:text-amber-300'
+                          : 'text-white group-hover:text-cyan-300'
+                      }`}
+                    >
+                      {course.title}
+                    </h3>
+
+                    <p className="text-slate-300 text-xs sm:text-sm leading-relaxed mb-4 line-clamp-2">
+                      {course.description}
+                    </p>
+
+                    {isNewLaunchCourse ? (
+                      <div className="mb-4">
+                        <DecemberCountdown variant="compact" />
+                      </div>
+                    ) : null}
+
+                    {/* Highlights / Skills Preview */}
+                    <div className="flex flex-wrap gap-1.5 mb-5">
+                      {course.skillsList.slice(0, 4).map((skill, sIdx) => (
+                        <span
+                          key={sIdx}
+                          className="text-[10px] px-2 py-0.5 rounded-md bg-[#040e1e] border border-cyan-500/20 text-cyan-200 font-mono"
+                        >
+                          {skill}
+                        </span>
+                      ))}
+                      {course.skillsList.length > 4 && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-md text-slate-400">
+                          +{course.skillsList.length - 4} more
                         </span>
                       )}
                     </div>
                   </div>
 
-                  {/* Title & Tagline */}
-                  <h3 className="text-lg sm:text-xl font-bold text-white group-hover:text-cyan-300 transition-colors font-display mb-1.5">
-                    {course.title}
-                  </h3>
-
-                  <p className="text-slate-300 text-xs sm:text-sm leading-relaxed mb-4 line-clamp-2">
-                    {course.description}
-                  </p>
-
-                  {/* Highlights / Skills Preview */}
-                  <div className="flex flex-wrap gap-1.5 mb-5">
-                    {course.skillsList.slice(0, 4).map((skill, sIdx) => (
-                      <span
-                        key={sIdx}
-                        className="text-[10px] px-2 py-0.5 rounded-md bg-[#040e1e] border border-cyan-500/20 text-cyan-200 font-mono"
-                      >
-                        {skill}
-                      </span>
-                    ))}
-                    {course.skillsList.length > 4 && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-md text-slate-400">
-                        +{course.skillsList.length - 4} more
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Card Meta & Action Footer */}
-                <div className="pt-4 border-t border-slate-800 space-y-3.5">
-                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-300">
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                      <span>{course.duration}</span>
-                    </div>
-                    <div className="text-right font-bold text-amber-300 font-mono">
-                      {course.fee}
-                    </div>
+                  {/* Card Meta & Action Footer */}
+                  <div className="relative z-10 pt-4 border-t border-slate-800 space-y-3.5">
+                    <div className="grid grid-cols-2 gap-2 text-xs text-slate-300">
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                        <span>{course.duration}</span>
+                      </div>
+                      <div className="text-right font-bold text-amber-300 font-mono tabular-nums">
+                        {course.fee}
+                      </div>
                     <div className="text-[11px] text-slate-400">
                       {course.level}
                     </div>
@@ -197,10 +255,11 @@ export default function CoursesSection({
                       Apply Now
                     </button>
                   </div>
+                  </div>
                 </div>
-              </div>
-            </TiltCard>
-          ))}
+              </TiltCard>
+            );
+          })}
         </div>
       </div>
     </section>

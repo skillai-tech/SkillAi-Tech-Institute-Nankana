@@ -1,5 +1,5 @@
-import { X, Printer, ShieldCheck, Download, Award, Sparkles } from 'lucide-react';
-import { INSTITUTE_INFO } from '../../data/instituteData';
+import { useState } from 'react';
+import { X, Printer, ShieldCheck, Download, Sparkles } from 'lucide-react';
 
 interface CertificateViewModalProps {
   isOpen: boolean;
@@ -19,6 +19,8 @@ export default function CertificateViewModal({
   onClose,
   certificate
 }: CertificateViewModalProps) {
+  const [pdfNotice, setPdfNotice] = useState(false);
+
   if (!isOpen) return null;
 
   return (
@@ -42,7 +44,15 @@ export default function CertificateViewModal({
           </div>
 
           {/* Top Logo & Header */}
-          <div className="space-y-1.5 mb-6">
+          <div className="space-y-2 mb-6">
+            <div className="flex justify-center mb-1">
+              <div className="w-16 h-16 rounded-2xl p-1 bg-gradient-to-tr from-cyan-500 via-blue-600 to-amber-400 shadow-[0_0_25px_rgba(251,191,36,0.4)]">
+                <div className="w-full h-full bg-[#030914] rounded-xl flex items-center justify-center p-1 overflow-hidden">
+                  <img src="/logo.png" alt="SkillAI Official Seal" className="w-full h-full object-contain" />
+                </div>
+              </div>
+            </div>
+
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[10px] sm:text-xs font-semibold uppercase tracking-widest">
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
               <span>OFFICIAL CERTIFICATION OF ACCOMPLISHMENT</span>
@@ -119,6 +129,12 @@ export default function CertificateViewModal({
           </div>
         </div>
 
+        {pdfNotice && (
+          <div className="mt-3 p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-200 text-xs text-left">
+            Official Certificate ({certificate.credentialId}) ready — choose "Save as PDF" in your print dialog.
+          </div>
+        )}
+
         {/* Action Controls */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-1.5 text-slate-400 text-left">
@@ -129,7 +145,7 @@ export default function CertificateViewModal({
           <div className="flex items-center gap-2">
             <button
               onClick={() => window.print()}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold transition-colors flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-4 h-4 text-cyan-400" />
               <span>Print Certificate</span>
@@ -137,9 +153,10 @@ export default function CertificateViewModal({
 
             <button
               onClick={() => {
-                alert(`Official Certificate (${certificate.credentialId}) ready. Use the print command to save as PDF.`);
+                setPdfNotice(true);
+                window.print();
               }}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-bold transition-all shadow-md flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-bold transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-4 h-4" />
               <span>Download PDF</span>

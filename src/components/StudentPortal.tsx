@@ -43,6 +43,7 @@ import {
   touchStudentSession,
   validatePasswordStrength
 } from '../services/securityService';
+import { calculateCoursePricing } from '../services/feeCalculator';
 import { PortalStudent, Course, AssignmentItem, PracticalProjectItem } from '../types';
 import CertificateViewModal from './portal/CertificateViewModal';
 import { INSTITUTE_INFO, COURSES } from '../data/instituteData';
@@ -1993,6 +1994,19 @@ export default function StudentPortal({
                       <span className="text-2xl font-bold text-white font-mono">
                         PKR {currentStudent.feeRecord.totalFee.toLocaleString()}
                       </span>
+                      {(() => {
+                        const matchedCourse = adminStore.getCourses().find(
+                          (c) => c.title.toLowerCase() === currentStudent.enrolledCourse.toLowerCase()
+                        );
+                        if (!matchedCourse) return null;
+                        const pricing = calculateCoursePricing(matchedCourse);
+                        if (!pricing.isPerMonth || pricing.durationMonths <= 1) return null;
+                        return (
+                          <span className="text-[11px] text-cyan-300 block mt-1">
+                            {pricing.breakdownText}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/30">
@@ -2000,6 +2014,14 @@ export default function StudentPortal({
                       <span className="text-2xl font-bold text-emerald-400 font-mono">
                         PKR {currentStudent.feeRecord.paidAmount.toLocaleString()}
                       </span>
+                      {currentStudent.feeRecord.paidAmount === 0 &&
+                        currentStudent.paymentProof &&
+                        currentStudent.paymentProof.paidAmount > 0 &&
+                        currentStudent.paymentProof.verificationStatus === 'Pending Verification' && (
+                          <span className="text-[11px] text-amber-300 block mt-1">
+                            Submitted PKR {currentStudent.paymentProof.paidAmount.toLocaleString()} (Pending Verification)
+                          </span>
+                        )}
                     </div>
 
                     <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/30">
@@ -2007,6 +2029,14 @@ export default function StudentPortal({
                       <span className="text-2xl font-bold text-amber-400 font-mono">
                         PKR {currentStudent.feeRecord.remainingAmount.toLocaleString()}
                       </span>
+                      {currentStudent.feeRecord.paidAmount === 0 &&
+                        currentStudent.paymentProof &&
+                        currentStudent.paymentProof.paidAmount > 0 &&
+                        currentStudent.paymentProof.verificationStatus === 'Pending Verification' && (
+                          <span className="text-[11px] text-cyan-300 block mt-1">
+                            After verification: PKR {Math.max(0, currentStudent.feeRecord.totalFee - currentStudent.paymentProof.paidAmount).toLocaleString()}
+                          </span>
+                        )}
                     </div>
                   </div>
 

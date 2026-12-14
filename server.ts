@@ -3,9 +3,26 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import nodemailer from 'nodemailer';
+import {
+  generateOfficialFeeSlipPng,
+  buildWhatsAppSlipCaption,
+  buildStudentWelcomePlainText,
+  buildStudentWelcomeEmailHtml,
+  type OfficialFeeSlipData
+} from './server/feeSlipGenerator.ts';
+import {
+  getWhatsAppStatus,
+  connectWhatsApp,
+  disconnectWhatsApp,
+  initWhatsAppIfPaired,
+  requestWhatsAppPairingCode,
+  sendWhatsAppFeeSlip,
+  sendWhatsAppTextMessage
+} from './server/whatsappBaileysService.ts';
 import {
   AEO_FAQS,
   isKnownSeoPath,
@@ -199,6 +216,165 @@ function extractDriveFolderId(rawValue: unknown): string {
     return openIdMatch[1];
   }
   return raw.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+const ADMIN_SESSION_SECRET =
+  sanitizeText(process.env.ADMIN_SESSION_SECRET, 200) || crypto.randomBytes(32).toString('hex');
+const ALLOWED_ADMIN_EMAILS = ['skillaitechinstitute@gmail.com', 'zeeshan@skillai.pk', 'admin@skillai.pk'];
+const DEFAULT_ADMIN_SHA256 = 'ebbd2f71e0d0d735cb60b4814b1028f306d4e2a4249c86f00030ec1d673d966a';
+let runtimeAdminPasswordSha256 = '';
+
+function safeEqualHex(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function signAdminSessionToken(email: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ email, exp: Date.now() + 8 * 60 * 60 * 1000 }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminSessionToken(token: string): { valid: boolean; email?: string } {
+  const parts = token.split('.');
+  if (parts.length !== 2) return { valid: false };
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return { valid: false };
+  const expectedSig = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  if (!safeEqualHex(sigB64, expectedSig)) return { valid: false };
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      email?: string;
+      exp?: number;
+    };
+    if (!parsed.exp || Date.now() > parsed.exp || !parsed.email) {
+      return { valid: false };
+    }
+    return { valid: true, email: parsed.email };
+  } catch {
+    return { valid: false };
+  }
+}
+
+function extractAdminTokenFromRequest(req: Request): string {
+  const headerToken = sanitizeText(req.headers['x-skillai-admin-token'], 500);
+  if (headerToken) return headerToken;
+  const rawCookies = String(req.headers.cookie || '');
+  for (const part of rawCookies.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (name === 'skillai_admin_sess') {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return '';
+}
+
+function requireAdminSession(req: Request, res: Response): { email: string } | null {
+  const token = extractAdminTokenFromRequest(req);
+  const check = token ? verifyAdminSessionToken(token) : { valid: false };
+  if (!check.valid || !check.email) {
+    res.status(401).json({
+      ok: false,
+      code: 'ADMIN_AUTH_REQUIRED',
+      error: 'Admin session verification required. Please sign in again to manage WhatsApp pairing.'
+    });
+    return null;
+  }
+  return { email: check.email };
+}
+
+function isSupportedReceiptMime(rawMime: string): 'image/jpeg' | 'image/png' | 'application/pdf' | null {
+  const clean = rawMime.split(';')[0].trim().toLowerCase();
+  if (clean === 'image/jpeg' || clean === 'image/jpg') return 'image/jpeg';
+  if (clean === 'image/png') return 'image/png';
+  if (clean === 'application/pdf') return 'application/pdf';
+  return null;
+}
+
+async function fetchReceiptFromGoogleDrive(params: {
+  driveFileId: string;
+  appsScriptUrl: string | null;
+  scriptSecret: string;
+  fallbackBase64: string;
+  fallbackMime: 'image/jpeg' | 'image/png' | 'application/pdf';
+  fallbackFileName: string;
+}): Promise<{
+  buffer: Buffer;
+  mimeType: 'image/jpeg' | 'image/png' | 'application/pdf';
+  fileName: string;
+  source: 'google_drive' | 'upload_fallback';
+}> {
+  const { driveFileId, appsScriptUrl, scriptSecret, fallbackBase64, fallbackMime, fallbackFileName } = params;
+
+  if (driveFileId && appsScriptUrl) {
+    try {
+      const resp = await fetch(appsScriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        body: JSON.stringify({
+          action: 'fetch_receipt',
+          secret: scriptSecret,
+          fileId: driveFileId
+        })
+      });
+      if (resp.ok) {
+        const json = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+        if (json && json.ok === true && typeof json.base64Data === 'string' && json.base64Data.length > 0) {
+          const buf = Buffer.from(json.base64Data, 'base64');
+          const mime = isSupportedReceiptMime(String(json.mimeType || '')) || fallbackMime;
+          const fileName = sanitizeText(json.fileName, 140) || fallbackFileName;
+          if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+            return { buffer: buf, mimeType: mime, fileName, source: 'google_drive' };
+          }
+        }
+      }
+    } catch {
+      // Fall through to public Drive download check or upload fallback
+    }
+  }
+
+  if (driveFileId && /^[a-zA-Z0-9_-]{10,120}$/.test(driveFileId)) {
+    try {
+      const driveDownloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveFileId)}`;
+      const driveResp = await fetch(driveDownloadUrl, { redirect: 'follow' });
+      if (driveResp.ok) {
+        const ct = String(driveResp.headers.get('content-type') || '').toLowerCase();
+        const mime = isSupportedReceiptMime(ct);
+        if (mime) {
+          const arrBuf = await driveResp.arrayBuffer();
+          const buf = Buffer.from(arrBuf);
+          if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+            return {
+              buffer: buf,
+              mimeType: mime,
+              fileName: fallbackFileName,
+              source: 'google_drive'
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  }
+
+  return {
+    buffer: Buffer.from(fallbackBase64, 'base64'),
+    mimeType: fallbackMime,
+    fileName: fallbackFileName,
+    source: 'upload_fallback'
+  };
 }
 
 interface LocalAdmissionEntry {
@@ -823,171 +999,174 @@ ${message}`;
       const smtpUser = sanitizeText(process.env.SMTP_USER, 160);
       const smtpPass = sanitizeText(process.env.SMTP_PASS, 200);
 
-      if (!smtpUser || !smtpPass) {
-        res.json({
-          ok: true,
-          delivered: false,
-          studentEmailSent: false,
-          adminEmailSent: false,
-          adminTarget: adminEmail,
-          reason: 'smtp_not_configured'
-        });
-        return;
-      }
-
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpPort === 465,
-        auth: {
-          user: smtpUser,
-          pass: smtpPass
-        }
-      });
-
-      const safeName = escapeHtml(fullName);
-      const safeFather = escapeHtml(fatherName || '—');
-      const safeStudentId = escapeHtml(studentId);
-      const safeCourse = escapeHtml(course);
-      const safeWhatsapp = escapeHtml(whatsapp || '—');
-      const safeStudentEmail = escapeHtml(studentEmail || 'Not provided');
-      const safeCity = escapeHtml(city || '—');
-      const safeMode = escapeHtml(mode || '—');
-      const safeTiming = escapeHtml(timing || '—');
-      const safeMethod = escapeHtml(paymentMethod || '—');
-      const safeTid = escapeHtml(transactionId || '—');
-      const safeSender = escapeHtml(senderAccount || '—');
-      const safeDate = escapeHtml(paymentDate || 'Today');
-
       let studentEmailSent = false;
       let adminEmailSent = false;
+      let whatsappSent = false;
 
-      if (eventType === 'approved') {
-        if (studentEmail && isValidEmailAddress(studentEmail)) {
+      if (eventType === 'approved' && whatsapp) {
+        const waApprovalText =
+          `🎉 *Student Portal Access Approved — ${studentId}*\n\n` +
+          `Assalam o Alaikum *${fullName}*,\n` +
+          `Mubarak ho! Aap ki fee payment verify ho gayi hai aur aap ka *SkillAI Student Portal (LMS)* login active kar diya gaya hai.\n\n` +
+          `• *Student ID:* ${studentId}\n` +
+          `• *Course:* ${course}\n` +
+          `• *Timing:* ${timing}\n\n` +
+          `Ab aap SkillAI website ke Student Portal mein apni Student ID (*${studentId}*) ya email aur password se login kar sakte hain.\n` +
+          `Support: 0301-4870303`;
+        const waRes = await sendWhatsAppTextMessage(whatsapp, waApprovalText).catch(() => ({ sent: false }));
+        whatsappSent = Boolean(waRes.sent);
+      }
+
+      if (smtpUser && smtpPass) {
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: {
+            user: smtpUser,
+            pass: smtpPass
+          }
+        });
+
+        const safeName = escapeHtml(fullName);
+        const safeFather = escapeHtml(fatherName || '—');
+        const safeStudentId = escapeHtml(studentId);
+        const safeCourse = escapeHtml(course);
+        const safeWhatsapp = escapeHtml(whatsapp || '—');
+        const safeStudentEmail = escapeHtml(studentEmail || 'Not provided');
+        const safeCity = escapeHtml(city || '—');
+        const safeMode = escapeHtml(mode || '—');
+        const safeTiming = escapeHtml(timing || '—');
+        const safeMethod = escapeHtml(paymentMethod || '—');
+        const safeTid = escapeHtml(transactionId || '—');
+        const safeSender = escapeHtml(senderAccount || '—');
+        const safeDate = escapeHtml(paymentDate || 'Today');
+
+        if (eventType === 'approved') {
+          if (studentEmail && isValidEmailAddress(studentEmail)) {
+            await transporter.sendMail({
+              from: `"SkillAI Tech Institute" <${smtpUser}>`,
+              to: studentEmail,
+              subject: `Student Portal Access Approved — ${studentId} (${course})`,
+              text:
+                `Assalam o Alaikum ${fullName},\n\n` +
+                `Mubarak ho! Aap ki fee payment verify ho gayi hai aur aap ka SkillAI Student Portal (LMS) login approve kar diya gaya hai.\n` +
+                `Student ID: ${studentId}\nCourse: ${course}\nBatch Timing: ${timing}\n\n` +
+                `Ab aap SkillAI website ke Student Portal mein apni Student ID (${studentId}) ya email aur password se login kar sakte hain.\n\n` +
+                `SkillAI Tech Institute, Y/272 Housing Colony, Nankana Sahib\nWhatsApp: 0301-4870303`,
+              html: `
+                <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#071328;color:#e2e8f0;border-radius:12px;">
+                  <h2 style="color:#22d3ee;margin-top:0;">Student Portal Access Approved</h2>
+                  <p>Assalam o Alaikum <strong>${safeName}</strong>,</p>
+                  <p>Aap ki fee payment verify ho chuki hai aur aap ko <strong>SkillAI Student Portal (LMS)</strong> mein login access de di gayi hai.</p>
+                  <div style="background:#030914;padding:14px;border-radius:8px;border:1px solid #1e293b;margin:16px 0;">
+                    <p style="margin:4px 0;"><strong>Student ID:</strong> ${safeStudentId}</p>
+                    <p style="margin:4px 0;"><strong>Course:</strong> ${safeCourse}</p>
+                    <p style="margin:4px 0;"><strong>Mode &amp; Timing:</strong> ${safeMode} · ${safeTiming}</p>
+                  </div>
+                  <p style="font-size:13px;color:#94a3b8;">SkillAI Tech Institute Nankana · WhatsApp: 0301-4870303</p>
+                </div>
+              `
+            });
+            studentEmailSent = true;
+          }
+        } else {
+          if (studentEmail && isValidEmailAddress(studentEmail)) {
+            await transporter.sendMail({
+              from: `"SkillAI Tech Institute" <${smtpUser}>`,
+              to: studentEmail,
+              subject: `Admission & Fee Proof Received — Student ID: ${studentId}`,
+              text:
+                `Assalam o Alaikum ${fullName},\n\n` +
+                `Aap ki admission application aur fee payment proof SkillAI Tech Institute ko receive ho gaya hai.\n` +
+                `Admin aap ki payment slip verify kar raha hai — aap ko jald hi Student Panel (LMS) mein access mil jayegi.\n\n` +
+                `Student ID: ${studentId}\n` +
+                `Course: ${course}\n` +
+                `Paid Amount: PKR ${paidAmount.toLocaleString()}\n` +
+                `Payment ID / TID: ${transactionId}\n` +
+                `Method: ${paymentMethod}\n\n` +
+                `Kisi bhi madad ke liye WhatsApp karein: 0301-4870303\nSkillAI Tech Institute, Nankana Sahib`,
+              html: `
+                <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#071328;color:#e2e8f0;border-radius:12px;">
+                  <h2 style="color:#fbbf24;margin-top:0;">Admission &amp; Fee Proof Received</h2>
+                  <p>Assalam o Alaikum <strong>${safeName}</strong>,</p>
+                  <p>Aap ki admission application aur fee payment proof receive ho chuki hai. Verification mukammal hote hi <strong>aap ko jald hi Student Panel (LMS) mein access mil jayegi</strong>.</p>
+                  <div style="background:#030914;padding:14px;border-radius:8px;border:1px solid #1e293b;margin:16px 0;">
+                    <p style="margin:4px 0;"><strong>Student ID:</strong> ${safeStudentId}</p>
+                    <p style="margin:4px 0;"><strong>Course:</strong> ${safeCourse}</p>
+                    <p style="margin:4px 0;"><strong>Paid Amount:</strong> PKR ${paidAmount.toLocaleString()}</p>
+                    <p style="margin:4px 0;"><strong>Payment ID / TID:</strong> ${safeTid}</p>
+                    <p style="margin:4px 0;"><strong>Payment Method:</strong> ${safeMethod}</p>
+                    <p style="margin:4px 0;"><strong>Batch Timing:</strong> ${safeTiming}</p>
+                  </div>
+                  <p style="font-size:13px;color:#94a3b8;">WhatsApp Support: 0301-4870303 · SkillAI Tech Institute Nankana</p>
+                </div>
+              `
+            });
+            studentEmailSent = true;
+          }
+
+          const attachments = parsedSlip
+            ? [
+                {
+                  filename: slipFileName || `fee-slip-${studentId}.${parsedSlip.ext}`,
+                  content: Buffer.from(parsedSlip.base64, 'base64'),
+                  contentType: parsedSlip.mime
+                }
+              ]
+            : [];
+
           await transporter.sendMail({
-            from: `"SkillAI Tech Institute" <${smtpUser}>`,
-            to: studentEmail,
-            subject: `Student Portal Access Approved — ${studentId} (${course})`,
+            from: `"SkillAI Admissions Portal" <${smtpUser}>`,
+            to: adminEmail,
+            replyTo: studentEmail && isValidEmailAddress(studentEmail) ? studentEmail : undefined,
+            subject: `New Admission & Fee Proof — Follow Up (${fullName} · ${course})`,
             text:
-              `Assalam o Alaikum ${fullName},\n\n` +
-              `Mubarak ho! Aap ki fee payment verify ho gayi hai aur aap ka SkillAI Student Portal (LMS) login approve kar diya gaya hai.\n` +
-              `Student ID: ${studentId}\nCourse: ${course}\nBatch Timing: ${timing}\n\n` +
-              `Ab aap SkillAI website ke Student Portal mein apni Student ID (${studentId}) ya email aur password se login kar sakte hain.\n\n` +
-              `SkillAI Tech Institute, Y/272 Housing Colony, Nankana Sahib\nWhatsApp: 0301-4870303`,
+              `New Admission Submitted — Please follow up and verify fee payment proof in Admin Dashboard.\n\n` +
+              `Student ID: ${studentId}\n` +
+              `Name: ${fullName}\n` +
+              `Father's Name: ${fatherName}\n` +
+              `WhatsApp: ${whatsapp}\n` +
+              `Email: ${studentEmail || 'Not provided'}\n` +
+              `City: ${city}\n` +
+              `Course: ${course}\n` +
+              `Mode: ${mode} | Timing: ${timing}\n\n` +
+              `--- Fee Payment Proof ---\n` +
+              `Method: ${paymentMethod}\n` +
+              `Paid Amount: PKR ${paidAmount.toLocaleString()}\n` +
+              `Payment / Transaction ID: ${transactionId}\n` +
+              `Sender Account: ${senderAccount || 'N/A'}\n` +
+              `Payment Date: ${paymentDate}\n` +
+              `Slip Attached: ${parsedSlip ? 'Yes' : 'No'}\n\n` +
+              `Action Required: Verify slip in SkillAI Admin Dashboard (#admin) and approve Student Panel login.`,
             html: `
-              <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#071328;color:#e2e8f0;border-radius:12px;">
-                <h2 style="color:#22d3ee;margin-top:0;">Student Portal Access Approved</h2>
-                <p>Assalam o Alaikum <strong>${safeName}</strong>,</p>
-                <p>Aap ki fee payment verify ho chuki hai aur aap ko <strong>SkillAI Student Portal (LMS)</strong> mein login access de di gayi hai.</p>
-                <div style="background:#030914;padding:14px;border-radius:8px;border:1px solid #1e293b;margin:16px 0;">
+              <div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;padding:20px;background:#071328;color:#e2e8f0;border-radius:12px;">
+                <h2 style="color:#22d3ee;margin-top:0;">New Admission Follow-Up Alert</h2>
+                <p>A new student submitted an online admission form with fee payment proof. Please follow up and verify their payment slip in the Admin Dashboard.</p>
+                <div style="background:#030914;padding:14px;border-radius:8px;border:1px solid #1e293b;margin:14px 0;">
                   <p style="margin:4px 0;"><strong>Student ID:</strong> ${safeStudentId}</p>
+                  <p style="margin:4px 0;"><strong>Student Name:</strong> ${safeName}</p>
+                  <p style="margin:4px 0;"><strong>Father's Name:</strong> ${safeFather}</p>
+                  <p style="margin:4px 0;"><strong>WhatsApp:</strong> ${safeWhatsapp}</p>
+                  <p style="margin:4px 0;"><strong>Email:</strong> ${safeStudentEmail}</p>
+                  <p style="margin:4px 0;"><strong>City:</strong> ${safeCity}</p>
                   <p style="margin:4px 0;"><strong>Course:</strong> ${safeCourse}</p>
                   <p style="margin:4px 0;"><strong>Mode &amp; Timing:</strong> ${safeMode} · ${safeTiming}</p>
                 </div>
-                <p style="font-size:13px;color:#94a3b8;">SkillAI Tech Institute Nankana · WhatsApp: 0301-4870303</p>
-              </div>
-            `
-          });
-          studentEmailSent = true;
-        }
-      } else {
-        // 1. Send confirmation email to Student
-        if (studentEmail && isValidEmailAddress(studentEmail)) {
-          await transporter.sendMail({
-            from: `"SkillAI Tech Institute" <${smtpUser}>`,
-            to: studentEmail,
-            subject: `Admission & Fee Proof Received — Student ID: ${studentId}`,
-            text:
-              `Assalam o Alaikum ${fullName},\n\n` +
-              `Aap ki admission application aur fee payment proof SkillAI Tech Institute ko receive ho gaya hai.\n` +
-              `Admin aap ki payment slip verify kar raha hai — aap ko jald hi Student Panel (LMS) mein access mil jayegi.\n\n` +
-              `Student ID: ${studentId}\n` +
-              `Course: ${course}\n` +
-              `Paid Amount: PKR ${paidAmount.toLocaleString()}\n` +
-              `Payment ID / TID: ${transactionId}\n` +
-              `Method: ${paymentMethod}\n\n` +
-              `Kisi bhi madad ke liye WhatsApp karein: 0301-4870303\nSkillAI Tech Institute, Nankana Sahib`,
-            html: `
-              <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#071328;color:#e2e8f0;border-radius:12px;">
-                <h2 style="color:#fbbf24;margin-top:0;">Admission &amp; Fee Proof Received</h2>
-                <p>Assalam o Alaikum <strong>${safeName}</strong>,</p>
-                <p>Aap ki admission application aur fee payment proof receive ho chuki hai. Verification mukammal hote hi <strong>aap ko jald hi Student Panel (LMS) mein access mil jayegi</strong>.</p>
-                <div style="background:#030914;padding:14px;border-radius:8px;border:1px solid #1e293b;margin:16px 0;">
-                  <p style="margin:4px 0;"><strong>Student ID:</strong> ${safeStudentId}</p>
-                  <p style="margin:4px 0;"><strong>Course:</strong> ${safeCourse}</p>
+                <div style="background:#0b1933;padding:14px;border-radius:8px;border:1px solid #fbbf24;margin:14px 0;">
+                  <h3 style="color:#fbbf24;margin:0 0 8px 0;font-size:15px;">Submitted Fee Payment Proof</h3>
+                  <p style="margin:4px 0;"><strong>Method:</strong> ${safeMethod}</p>
                   <p style="margin:4px 0;"><strong>Paid Amount:</strong> PKR ${paidAmount.toLocaleString()}</p>
-                  <p style="margin:4px 0;"><strong>Payment ID / TID:</strong> ${safeTid}</p>
-                  <p style="margin:4px 0;"><strong>Payment Method:</strong> ${safeMethod}</p>
-                  <p style="margin:4px 0;"><strong>Batch Timing:</strong> ${safeTiming}</p>
+                  <p style="margin:4px 0;"><strong>Transaction / Payment ID:</strong> ${safeTid}</p>
+                  <p style="margin:4px 0;"><strong>Sender Account / Phone:</strong> ${safeSender}</p>
+                  <p style="margin:4px 0;"><strong>Payment Date:</strong> ${safeDate}</p>
                 </div>
-                <p style="font-size:13px;color:#94a3b8;">WhatsApp Support: 0301-4870303 · SkillAI Tech Institute Nankana</p>
               </div>
-            `
+            `,
+            attachments
           });
-          studentEmailSent = true;
+          adminEmailSent = true;
         }
-
-        // 2. Send New Admission Alert & Payment Slip to Admin (skillaitechinstitute@gmail.com)
-        const attachments = parsedSlip
-          ? [
-              {
-                filename: slipFileName || `fee-slip-${studentId}.${parsedSlip.ext}`,
-                content: Buffer.from(parsedSlip.base64, 'base64'),
-                contentType: parsedSlip.mime
-              }
-            ]
-          : [];
-
-        await transporter.sendMail({
-          from: `"SkillAI Admissions Portal" <${smtpUser}>`,
-          to: adminEmail,
-          replyTo: studentEmail && isValidEmailAddress(studentEmail) ? studentEmail : undefined,
-          subject: `New Admission & Fee Proof — Follow Up (${fullName} · ${course})`,
-          text:
-            `New Admission Submitted — Please follow up and verify fee payment proof in Admin Dashboard.\n\n` +
-            `Student ID: ${studentId}\n` +
-            `Name: ${fullName}\n` +
-            `Father's Name: ${fatherName}\n` +
-            `WhatsApp: ${whatsapp}\n` +
-            `Email: ${studentEmail || 'Not provided'}\n` +
-            `City: ${city}\n` +
-            `Course: ${course}\n` +
-            `Mode: ${mode} | Timing: ${timing}\n\n` +
-            `--- Fee Payment Proof ---\n` +
-            `Method: ${paymentMethod}\n` +
-            `Paid Amount: PKR ${paidAmount.toLocaleString()}\n` +
-            `Payment / Transaction ID: ${transactionId}\n` +
-            `Sender Account: ${senderAccount || 'N/A'}\n` +
-            `Payment Date: ${paymentDate}\n` +
-            `Slip Attached: ${parsedSlip ? 'Yes' : 'No'}\n\n` +
-            `Action Required: Verify slip in SkillAI Admin Dashboard (#admin) and approve Student Panel login.`,
-          html: `
-            <div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;padding:20px;background:#071328;color:#e2e8f0;border-radius:12px;">
-              <h2 style="color:#22d3ee;margin-top:0;">New Admission Follow-Up Alert</h2>
-              <p>A new student submitted an online admission form with fee payment proof. Please follow up and verify their payment slip in the Admin Dashboard.</p>
-              <div style="background:#030914;padding:14px;border-radius:8px;border:1px solid #1e293b;margin:14px 0;">
-                <p style="margin:4px 0;"><strong>Student ID:</strong> ${safeStudentId}</p>
-                <p style="margin:4px 0;"><strong>Student Name:</strong> ${safeName}</p>
-                <p style="margin:4px 0;"><strong>Father's Name:</strong> ${safeFather}</p>
-                <p style="margin:4px 0;"><strong>WhatsApp:</strong> ${safeWhatsapp}</p>
-                <p style="margin:4px 0;"><strong>Email:</strong> ${safeStudentEmail}</p>
-                <p style="margin:4px 0;"><strong>City:</strong> ${safeCity}</p>
-                <p style="margin:4px 0;"><strong>Course:</strong> ${safeCourse}</p>
-                <p style="margin:4px 0;"><strong>Mode &amp; Timing:</strong> ${safeMode} · ${safeTiming}</p>
-              </div>
-              <div style="background:#0b1933;padding:14px;border-radius:8px;border:1px solid #fbbf24;margin:14px 0;">
-                <h3 style="color:#fbbf24;margin:0 0 8px 0;font-size:15px;">Submitted Fee Payment Proof</h3>
-                <p style="margin:4px 0;"><strong>Method:</strong> ${safeMethod}</p>
-                <p style="margin:4px 0;"><strong>Paid Amount:</strong> PKR ${paidAmount.toLocaleString()}</p>
-                <p style="margin:4px 0;"><strong>Transaction / Payment ID:</strong> ${safeTid}</p>
-                <p style="margin:4px 0;"><strong>Sender Account / Phone:</strong> ${safeSender}</p>
-                <p style="margin:4px 0;"><strong>Payment Date:</strong> ${safeDate}</p>
-              </div>
-            </div>
-          `,
-          attachments
-        });
-        adminEmailSent = true;
       }
 
       // Sync verified/rejected status back to Google Sheets if Apps Script is configured
@@ -1014,19 +1193,22 @@ ${message}`;
 
       res.json({
         ok: true,
-        delivered: studentEmailSent || adminEmailSent,
+        delivered: studentEmailSent || adminEmailSent || whatsappSent,
         studentEmailSent,
         adminEmailSent,
-        adminTarget: adminEmail
+        whatsappSent,
+        adminTarget: adminEmail,
+        reason: !smtpUser || !smtpPass ? 'smtp_not_configured' : undefined
       });
     } catch (err) {
-      console.error('Admission notification email error:', err);
+      console.error('Admission notification error:', err);
       res.json({
         ok: true,
         delivered: false,
         studentEmailSent: false,
         adminEmailSent: false,
-        reason: 'smtp_send_failed'
+        whatsappSent: false,
+        reason: 'notification_send_failed'
       });
     }
   });
@@ -1038,12 +1220,16 @@ ${message}`;
     const smtpPass = sanitizeText(process.env.SMTP_PASS, 200);
     const driveFolderId = extractDriveFolderId(process.env.GOOGLE_DRIVE_RECEIPTS_FOLDER_ID);
 
+    const whatsappState = getWhatsAppStatus();
+
     const baseStatus = {
       ok: true,
       appsScriptConfigured: Boolean(appsScriptUrl),
       secretConfigured: Boolean(scriptSecret),
       driveFolderConfigured: Boolean(driveFolderId),
       smtpConfigured: Boolean(smtpUser && smtpPass),
+      whatsappConnected: whatsappState.status === 'connected',
+      whatsappStatus: whatsappState.status,
       sheetName: 'SkillAI Student Database'
     };
 
@@ -1135,6 +1321,170 @@ ${message}`;
     res.json({ ok: true, ...analyticsCounters });
   });
 
+  // Admin server session + Baileys WhatsApp QR pairing endpoints
+  app.post('/api/admin/session', (req: Request, res: Response) => {
+    const rate = checkIpRateLimit(req, 'admin_session', 12, 5 * 60 * 1000);
+    if (!rate.allowed) {
+      res.status(429).json({ ok: false, error: `Too many admin sign-in attempts. Wait ${rate.retryAfterSec}s.` });
+      return;
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const email = sanitizeText(body.email, 160).toLowerCase();
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!ALLOWED_ADMIN_EMAILS.includes(email) || !password) {
+      res.status(401).json({ ok: false, error: 'Unauthorized admin credentials.' });
+      return;
+    }
+
+    const inputSha256 = crypto.createHash('sha256').update(password).digest('hex');
+    const envPassword = sanitizeText(process.env.ADMIN_PANEL_PASSWORD, 200);
+    const matchesEnv = envPassword ? safeEqualHex(password, envPassword) : false;
+    const matchesDefault = safeEqualHex(inputSha256, DEFAULT_ADMIN_SHA256);
+    const matchesRuntime = runtimeAdminPasswordSha256
+      ? safeEqualHex(inputSha256, runtimeAdminPasswordSha256)
+      : false;
+
+    if (!matchesEnv && !matchesDefault && !matchesRuntime) {
+      res.status(401).json({ ok: false, error: 'Invalid admin password.' });
+      return;
+    }
+
+    const token = signAdminSessionToken(email);
+    res.cookie('skillai_admin_sess', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: IS_PRODUCTION,
+      path: '/api',
+      maxAge: 8 * 60 * 60 * 1000
+    });
+    res.json({ ok: true, token });
+  });
+
+  app.post('/api/admin/session/update', (req: Request, res: Response) => {
+    const admin = requireAdminSession(req, res);
+    if (!admin) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+    if (newPassword.length >= 8) {
+      runtimeAdminPasswordSha256 = crypto.createHash('sha256').update(newPassword).digest('hex');
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/whatsapp/status', (req: Request, res: Response) => {
+    const admin = requireAdminSession(req, res);
+    if (!admin) return;
+    res.json({ ok: true, ...getWhatsAppStatus() });
+  });
+
+  app.post('/api/whatsapp/connect', async (req: Request, res: Response) => {
+    const admin = requireAdminSession(req, res);
+    if (!admin) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const currentStatus = getWhatsAppStatus();
+    const shouldStartFresh = Boolean(body.fresh) || currentStatus.status === 'qr_ready' || !currentStatus.hasSavedSession;
+    await connectWhatsApp({ fresh: shouldStartFresh && currentStatus.status !== 'connected' });
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const current = getWhatsAppStatus();
+      if (current.status === 'qr_ready' || current.status === 'connected' || current.lastError) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    res.json({ ok: true, ...getWhatsAppStatus() });
+  });
+
+  app.post('/api/whatsapp/pairing-code', async (req: Request, res: Response) => {
+    const admin = requireAdminSession(req, res);
+    if (!admin) return;
+    const rate = checkIpRateLimit(req, 'wa_pairing_code', 8, 5 * 60 * 1000);
+    if (!rate.allowed) {
+      res.status(429).json({ ok: false, error: `Please wait ${rate.retryAfterSec}s before requesting another pairing code.` });
+      return;
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const phone = sanitizeText(body.phone, 30);
+    try {
+      const nextState = await requestWhatsAppPairingCode(phone);
+      res.json({ ok: true, ...nextState });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not generate WhatsApp pairing code.'
+      });
+    }
+  });
+
+  app.post('/api/whatsapp/disconnect', async (req: Request, res: Response) => {
+    const admin = requireAdminSession(req, res);
+    if (!admin) return;
+    const nextState = await disconnectWhatsApp();
+    res.json({ ok: true, ...nextState });
+  });
+
+  app.post('/api/whatsapp/test', async (req: Request, res: Response) => {
+    const admin = requireAdminSession(req, res);
+    if (!admin) return;
+    const rate = checkIpRateLimit(req, 'wa_test', 6, 5 * 60 * 1000);
+    if (!rate.allowed) {
+      res.status(429).json({ ok: false, error: `Please wait ${rate.retryAfterSec}s before sending another test slip.` });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const toPhone = sanitizeText(body.toPhone, 30);
+    if (!toPhone || toPhone.replace(/\D/g, '').length < 10) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid 10–15 digit WhatsApp number (e.g. 0301-4870303).' });
+      return;
+    }
+
+    const origin = resolvePublicOrigin(req);
+    const sampleData: OfficialFeeSlipData = {
+      studentId: 'STU-TEST',
+      receiptNumber: 'RCP-TEST-001',
+      issuedAt: new Date().toLocaleDateString('en-PK', { year: 'numeric', month: 'short', day: '2-digit' }),
+      fullName: 'Test Student (SkillAI)',
+      fatherName: 'Verification Check',
+      whatsapp: toPhone,
+      email: admin.email,
+      city: 'Nankana Sahib',
+      course: 'Agentic AI & Automation',
+      duration: '6 Months',
+      mode: 'Physical Campus (Nankana)',
+      timing: 'Evening (5:00 PM – 7:00 PM)',
+      monthlyFee: 10000,
+      totalFee: 60000,
+      paidAmount: 10000,
+      remainingFee: 50000,
+      paymentMethod: 'JazzCash',
+      paymentStatus: 'Pending Verification',
+      transactionId: 'TID-TEST-2026',
+      senderAccount: toPhone,
+      paymentDate: new Date().toISOString().split('T')[0],
+      portalUrl: `${origin}/#portal`,
+      portalPassword: 'TestLogin@2026',
+      receiptSource: 'google_drive'
+    };
+
+    try {
+      const slipPng = await generateOfficialFeeSlipPng(sampleData);
+      const result = await sendWhatsAppFeeSlip({
+        toPhone,
+        slipPngBuffer: slipPng,
+        caption: buildWhatsAppSlipCaption(sampleData),
+        studentId: sampleData.studentId
+      });
+      res.json({ ok: result.sent, ...result });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Test WhatsApp slip generation failed.'
+      });
+    }
+  });
+
   app.post('/api/admissions/submit', async (req: Request, res: Response) => {
     const rate = checkIpRateLimit(req, 'admission_submit', 8, 15 * 60 * 1000);
     if (!rate.allowed) {
@@ -1177,9 +1527,24 @@ ${message}`;
     const city = sanitizeText(body.city, 80);
     const education = sanitizeText(body.education, 100);
     const course = sanitizeText(body.course, 150);
+    const duration = sanitizeText(body.duration, 80);
+    const rawMonthlyFee = Number(body.monthlyFee ?? 0);
+    const monthlyFee =
+      Number.isFinite(rawMonthlyFee) && rawMonthlyFee > 0 && rawMonthlyFee <= 1_000_000
+        ? Math.round(rawMonthlyFee)
+        : 0;
     const mode = sanitizeText(body.mode, 100);
     const timing = sanitizeText(body.timing, 100);
     const referralSource = sanitizeText(body.referralSource, 120);
+    const rawPortalUrl = sanitizeText(body.portalUrl, 300);
+    const portalUrl =
+      sanitizeText(process.env.PUBLIC_PORTAL_URL, 300) ||
+      (rawPortalUrl && /^https?:\/\//i.test(rawPortalUrl) ? rawPortalUrl : `${resolvePublicOrigin(req)}/#portal`);
+    // Transient in-memory student portal password for the student's welcome slip ONLY (never persisted or sent to Admin/Sheets)
+    const portalPassword =
+      typeof body.portalPassword === 'string'
+        ? body.portalPassword.replace(/[\u0000-\u001F\u007F]/g, '').slice(0, 80)
+        : '';
 
     const rawProof = (body.paymentProof && typeof body.paymentProof === 'object'
       ? body.paymentProof
@@ -1243,6 +1608,7 @@ ${message}`;
 
       let generatedStudentId = '';
       let driveReceiptUrl = '';
+      let driveFileId = '';
       let receiptFolderPath = '';
       let sheetsSynced = false;
       let syncReason = '';
@@ -1325,6 +1691,7 @@ ${message}`;
 
         generatedStudentId = sanitizeText(scriptJson.studentId, 40) || allocateSequentialStudentId(clientMaxStuNum);
         driveReceiptUrl = sanitizeDriveReceiptUrl(scriptJson.driveReceiptUrl);
+        driveFileId = sanitizeText(scriptJson.driveFileId, 160).replace(/[^a-zA-Z0-9_-]/g, '');
         receiptFolderPath = sanitizeText(scriptJson.receiptFolderPath, 160);
         sheetsSynced = true;
       } else {
@@ -1361,7 +1728,58 @@ ${message}`;
         syncReason = 'apps_script_not_configured';
       }
 
-      // Send confirmation email to Student & alert to Admin if SMTP is configured
+      // 1. Fetch the student's uploaded receipt back from Google Drive (safe fallback to verified upload buffer)
+      const fetchedReceipt = await fetchReceiptFromGoogleDrive({
+        driveFileId,
+        appsScriptUrl,
+        scriptSecret,
+        fallbackBase64: parsedReceipt.base64,
+        fallbackMime: parsedReceipt.mime,
+        fallbackFileName: rawFileName || `fee-receipt-${generatedStudentId}.${parsedReceipt.ext}`
+      });
+
+      // 2. Build Official Branded Fee Paid Slip PNG + Welcome Message + Portal Login Credentials
+      const tidSuffix = transactionId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase() || '001';
+      const slipData: OfficialFeeSlipData = {
+        studentId: generatedStudentId,
+        receiptNumber: `RCP-${generatedStudentId}-${tidSuffix}`,
+        issuedAt: new Date().toLocaleDateString('en-PK', {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit'
+        }),
+        fullName,
+        fatherName,
+        whatsapp,
+        email: studentEmail,
+        city,
+        course,
+        duration: duration || 'Standard Track',
+        mode,
+        timing,
+        monthlyFee: monthlyFee > 0 ? monthlyFee : undefined,
+        totalFee,
+        paidAmount,
+        remainingFee,
+        paymentMethod,
+        paymentStatus,
+        transactionId,
+        senderAccount: senderAccount || undefined,
+        paymentDate,
+        portalUrl,
+        portalPassword: portalPassword || undefined,
+        driveReceiptUrl: driveReceiptUrl || undefined,
+        receiptSource: fetchedReceipt.source
+      };
+
+      let slipPngBuffer: Buffer | null = null;
+      try {
+        slipPngBuffer = await generateOfficialFeeSlipPng(slipData);
+      } catch (slipErr) {
+        console.error('Official Fee Slip PNG generation failed:', slipErr);
+      }
+
+      // 3. Dispatch automatically to Student's WhatsApp (Baileys) AND Student's Gmail (Nodemailer) + Admin Alert
       const adminEmail =
         sanitizeText(process.env.ADMIN_NOTIFICATION_EMAIL, 160) || 'skillaitechinstitute@gmail.com';
       const smtpHost = sanitizeText(process.env.SMTP_HOST, 120) || 'smtp.gmail.com';
@@ -1371,8 +1789,36 @@ ${message}`;
 
       let studentEmailSent = false;
       let adminEmailSent = false;
+      let emailErrorReason = '';
 
-      if (smtpUser && smtpPass) {
+      let whatsappSent = false;
+      let whatsappReason = '';
+      let whatsappError = '';
+
+      const whatsappTask = async () => {
+        if (!slipPngBuffer) {
+          whatsappReason = 'slip_generation_failed';
+          return;
+        }
+        const waRes = await sendWhatsAppFeeSlip({
+          toPhone: whatsapp,
+          slipPngBuffer,
+          caption: buildWhatsAppSlipCaption(slipData),
+          receiptBuffer: fetchedReceipt.buffer,
+          receiptMime: fetchedReceipt.mimeType,
+          receiptFileName: fetchedReceipt.fileName,
+          studentId: generatedStudentId
+        });
+        whatsappSent = waRes.sent;
+        whatsappReason = waRes.reason || (waRes.sent ? 'sent' : 'whatsapp_failed');
+        whatsappError = waRes.error || '';
+      };
+
+      const emailTask = async () => {
+        if (!smtpUser || !smtpPass) {
+          emailErrorReason = 'smtp_not_configured';
+          return;
+        }
         try {
           const transporter = nodemailer.createTransport({
             host: smtpHost,
@@ -1380,6 +1826,33 @@ ${message}`;
             secure: smtpPort === 465,
             auth: { user: smtpUser, pass: smtpPass }
           });
+
+          const studentAttachments: Array<{ filename: string; content: Buffer; contentType: string }> = [];
+          if (slipPngBuffer) {
+            studentAttachments.push({
+              filename: `SkillAI-Official-Fee-Slip-${generatedStudentId}.png`,
+              content: slipPngBuffer,
+              contentType: 'image/png'
+            });
+          }
+          studentAttachments.push({
+            filename: fetchedReceipt.fileName,
+            content: fetchedReceipt.buffer,
+            contentType: fetchedReceipt.mimeType
+          });
+
+          await transporter.sendMail({
+            from: `"SkillAI Tech Institute" <${smtpUser}>`,
+            to: studentEmail,
+            subject: `Welcome & Official Fee Paid Slip — ${generatedStudentId} (${course})`,
+            text: buildStudentWelcomePlainText(slipData),
+            html: buildStudentWelcomeEmailHtml(slipData, {
+              hasSlipAttachment: Boolean(slipPngBuffer),
+              hasReceiptAttachment: true
+            }),
+            attachments: studentAttachments
+          });
+          studentEmailSent = true;
 
           const safeName = escapeHtml(fullName);
           const safeFather = escapeHtml(fatherName);
@@ -1396,45 +1869,7 @@ ${message}`;
           const safeDate = escapeHtml(paymentDate);
           const safeDriveUrl = driveReceiptUrl ? escapeHtml(driveReceiptUrl) : '';
 
-          await transporter.sendMail({
-            from: `"SkillAI Tech Institute" <${smtpUser}>`,
-            to: studentEmail,
-            subject: `Admission & Fee Proof Received — Student ID: ${generatedStudentId}`,
-            text:
-              `Assalam o Alaikum ${fullName},\n\n` +
-              `Aap ki admission application aur fee payment proof receive ho gaya hai.\n` +
-              `Student ID: ${generatedStudentId}\n` +
-              `Course: ${course}\n` +
-              `Total Fee: PKR ${totalFee.toLocaleString()}\n` +
-              `Paid Amount: PKR ${paidAmount.toLocaleString()}\n` +
-              `Remaining Fee: PKR ${remainingFee.toLocaleString()}\n` +
-              `Payment Method: ${paymentMethod}\n` +
-              `Payment Status: ${paymentStatus}\n` +
-              `Transaction ID: ${transactionId}\n\n` +
-              `Admin verification ke baad aap ko jald hi Student Panel (LMS) mein access mil jayegi.\n` +
-              `SkillAI Tech Institute, Nankana Sahib · WhatsApp: 0301-4870303`,
-            html: `
-              <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;background:#071328;color:#e2e8f0;border-radius:12px;">
-                <h2 style="color:#fbbf24;margin-top:0;">Admission &amp; Fee Proof Received</h2>
-                <p>Assalam o Alaikum <strong>${safeName}</strong>,</p>
-                <p>Aap ki admission application aur fee payment proof receive ho chuki hai. Verification mukammal hote hi <strong>aap ko jald hi Student Panel (LMS) mein access mil jayegi</strong>.</p>
-                <div style="background:#030914;padding:14px;border-radius:8px;border:1px solid #1e293b;margin:16px 0;">
-                  <p style="margin:4px 0;"><strong>Student ID:</strong> ${safeStudentId}</p>
-                  <p style="margin:4px 0;"><strong>Course:</strong> ${safeCourse}</p>
-                  <p style="margin:4px 0;"><strong>Total Fee:</strong> PKR ${totalFee.toLocaleString()}</p>
-                  <p style="margin:4px 0;"><strong>Paid Amount:</strong> PKR ${paidAmount.toLocaleString()}</p>
-                  <p style="margin:4px 0;"><strong>Remaining Fee:</strong> PKR ${remainingFee.toLocaleString()}</p>
-                  <p style="margin:4px 0;"><strong>Payment Method:</strong> ${safeMethod}</p>
-                  <p style="margin:4px 0;"><strong>Payment Status:</strong> ${paymentStatus}</p>
-                  <p style="margin:4px 0;"><strong>Payment ID / TID:</strong> ${safeTid}</p>
-                  <p style="margin:4px 0;"><strong>Batch Timing:</strong> ${safeTiming}</p>
-                </div>
-                <p style="font-size:13px;color:#94a3b8;">WhatsApp Support: 0301-4870303 · SkillAI Tech Institute Nankana</p>
-              </div>
-            `
-          });
-          studentEmailSent = true;
-
+          // Admin alert email (NEVER includes plaintext portalPassword)
           await transporter.sendMail({
             from: `"SkillAI Admissions Portal" <${smtpUser}>`,
             to: adminEmail,
@@ -1448,7 +1883,7 @@ ${message}`;
               `WhatsApp: ${whatsapp}\n` +
               `Email: ${studentEmail}\n` +
               `City: ${city}\n` +
-              `Course: ${course} (${mode} · ${timing})\n` +
+              `Course: ${course} (${duration || 'Standard'} · ${mode} · ${timing})\n` +
               `Total Fee: PKR ${totalFee.toLocaleString()}\n` +
               `Paid Amount: PKR ${paidAmount.toLocaleString()}\n` +
               `Remaining Fee: PKR ${remainingFee.toLocaleString()}\n` +
@@ -1457,6 +1892,7 @@ ${message}`;
               `Transaction ID: ${transactionId}\n` +
               `Sender Account: ${senderAccount || 'N/A'}\n` +
               `Payment Date: ${paymentDate}\n` +
+              `Receipt Source: ${fetchedReceipt.source}\n` +
               (driveReceiptUrl ? `Google Drive Receipt URL: ${driveReceiptUrl}\n` : ''),
             html: `
               <div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;padding:20px;background:#071328;color:#e2e8f0;border-radius:12px;">
@@ -1484,23 +1920,21 @@ ${message}`;
                 </div>
               </div>
             `,
-            attachments: [
-              {
-                filename: rawFileName || `fee-receipt-${generatedStudentId}.${parsedReceipt.ext}`,
-                content: Buffer.from(parsedReceipt.base64, 'base64'),
-                contentType: parsedReceipt.mime
-              }
-            ]
+            attachments: studentAttachments
           });
           adminEmailSent = true;
         } catch (emailErr) {
           console.error('Admission submit SMTP error:', emailErr);
+          emailErrorReason = 'smtp_send_failed';
         }
-      }
+      };
+
+      await Promise.allSettled([whatsappTask(), emailTask()]);
 
       res.json({
         ok: true,
         studentId: generatedStudentId,
+        receiptNumber: slipData.receiptNumber,
         totalFee,
         paidAmount,
         remainingFee,
@@ -1510,9 +1944,16 @@ ${message}`;
         receiptFolderPath,
         sheetsSynced,
         syncReason,
-        delivered: studentEmailSent || adminEmailSent,
+        receiptSource: fetchedReceipt.source,
+        receiptFetchedFromDrive: fetchedReceipt.source === 'google_drive',
+        slipGenerated: Boolean(slipPngBuffer),
+        whatsappSent,
+        whatsappReason,
+        whatsappError,
+        delivered: studentEmailSent || adminEmailSent || whatsappSent,
         studentEmailSent,
         adminEmailSent,
+        emailErrorReason,
         adminTarget: adminEmail
       });
     } finally {
@@ -1687,6 +2128,7 @@ ${message}`;
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`SkillAI server running at http://0.0.0.0:${PORT}`);
+    initWhatsAppIfPaired().catch(() => {});
   });
 }
 

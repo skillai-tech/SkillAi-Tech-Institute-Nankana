@@ -25,6 +25,7 @@ import { portalStore } from '../services/portalStore';
 import { adminStore } from '../services/adminStore';
 import { validatePasswordStrength, sanitizeReceiptUrl, sanitizeExternalUrl } from '../services/securityService';
 import { trackAnalyticsEvent } from '../services/analyticsService';
+import { calculateCoursePricing } from '../services/feeCalculator';
 import { Course, FeePaymentProof, PortalStudent } from '../types';
 
 interface AdmissionModalProps {
@@ -45,6 +46,12 @@ interface EmailDeliveryResult {
   sheetsSynced?: boolean;
   driveReceiptUrl?: string;
   receiptFolderPath?: string;
+  receiptNumber?: string;
+  whatsappSent?: boolean;
+  whatsappReason?: string;
+  whatsappError?: string;
+  receiptFetchedFromDrive?: boolean;
+  emailErrorReason?: string;
 }
 
 function getTodayIsoDate(): string {
@@ -155,7 +162,7 @@ export default function AdmissionModal({
 
   const [paymentData, setPaymentData] = useState({
     method: 'JazzCash',
-    paidAmount: String(COURSES[0].feePKR || 10000),
+    paidAmount: '',
     transactionId: '',
     senderAccount: '',
     paymentDate: getTodayIsoDate(),
@@ -205,11 +212,10 @@ export default function AdmissionModal({
       preSelectedCourse ||
       (list.some((c) => c.title === formData.course) ? formData.course : list[0]?.title || COURSES[0].title);
 
-    const matchedCourse = list.find((c) => c.title === targetCourseTitle) || list[0];
     setFormData((prev) => ({ ...prev, course: targetCourseTitle }));
     setPaymentData((prev) => ({
       ...prev,
-      paidAmount: String(matchedCourse?.feePKR || 10000),
+      paidAmount: '',
       paymentDate: getTodayIsoDate()
     }));
   }, [isOpen, preSelectedCourse]);
@@ -268,23 +274,12 @@ export default function AdmissionModal({
       return;
     }
 
-    const courseObj = availableCourses.find((c) => c.title === formData.course);
-    if (courseObj) {
-      setPaymentData((prev) => ({
-        ...prev,
-        paidAmount: prev.paidAmount || String(courseObj.feePKR || 10000)
-      }));
-    }
-
     setStep('payment');
   };
 
   const handleCourseChange = (newCourseTitle: string) => {
     setFormData((prev) => ({ ...prev, course: newCourseTitle }));
-    const matched = availableCourses.find((c) => c.title === newCourseTitle);
-    if (matched) {
-      setPaymentData((prev) => ({ ...prev, paidAmount: String(matched.feePKR || 10000) }));
-    }
+    setPaymentData((prev) => ({ ...prev, paidAmount: '' }));
   };
 
   const handleSlipUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -305,7 +300,8 @@ export default function AdmissionModal({
     }
   };
 
-  const totalCourseFee = Math.max(0, Math.round(selectedCourseObj.feePKR || 0));
+  const coursePricing = calculateCoursePricing(selectedCourseObj);
+  const totalCourseFee = coursePricing.totalFee;
   const parsedPaidAmount = Math.max(0, Math.round(Number(paymentData.paidAmount) || 0));
   const computedRemainingFee = Math.max(0, totalCourseFee - parsedPaidAmount);
 
@@ -315,8 +311,12 @@ export default function AdmissionModal({
     setPaymentError('');
 
     const paidAmountNum = Math.round(Number(paymentData.paidAmount) || 0);
-    if (!Number.isFinite(paidAmountNum) || paidAmountNum <= 0 || paidAmountNum > 500000) {
-      setPaymentError('Please enter a valid Paid Amount in PKR (greater than 0).');
+    if (!paymentData.paidAmount.trim() || !Number.isFinite(paidAmountNum) || paidAmountNum <= 0 || paidAmountNum > 500000) {
+      setPaymentError('Please enter the exact amount you paid in PKR (greater than 0).');
+      return;
+    }
+    if (totalCourseFee > 0 && paidAmountNum > totalCourseFee) {
+      setPaymentError(`Paid Amount (PKR ${paidAmountNum.toLocaleString()}) cannot exceed Total Course Fee (PKR ${totalCourseFee.toLocaleString()}).`);
       return;
     }
     if (!/^[a-zA-Z0-9._-]{3,80}$/.test(paymentData.transactionId.trim())) {
@@ -386,9 +386,13 @@ export default function AdmissionModal({
           city: formData.city.trim(),
           education: formData.education,
           course: formData.course,
+          duration: selectedCourseObj.duration,
+          monthlyFee: coursePricing.isPerMonth ? coursePricing.unitFee : 0,
           mode: formData.mode,
           timing: formData.timing,
           referralSource: formData.referralSource,
+          portalUrl: `${window.location.origin}/#portal`,
+          portalPassword: formData.password.trim(),
           totalFee: totalCourseFee,
           clientMaxStudentNumber: portalStore.getMaxStuNumber(),
           companyWebsite,
@@ -469,7 +473,13 @@ export default function AdmissionModal({
         adminTarget: json?.adminTarget || 'skillaitechinstitute@gmail.com',
         sheetsSynced: Boolean(json?.sheetsSynced),
         driveReceiptUrl: finalProof.driveReceiptUrl,
-        receiptFolderPath: finalProof.receiptFolderPath
+        receiptFolderPath: finalProof.receiptFolderPath,
+        receiptNumber: typeof json?.receiptNumber === 'string' ? json.receiptNumber : '',
+        whatsappSent: Boolean(json?.whatsappSent),
+        whatsappReason: typeof json?.whatsappReason === 'string' ? json.whatsappReason : '',
+        whatsappError: typeof json?.whatsappError === 'string' ? json.whatsappError : '',
+        receiptFetchedFromDrive: Boolean(json?.receiptFetchedFromDrive),
+        emailErrorReason: typeof json?.emailErrorReason === 'string' ? json.emailErrorReason : ''
       });
 
       setLoading(false);
@@ -490,8 +500,10 @@ export default function AdmissionModal({
       `*SkillAI Admission & Fee Proof (Pending Verification)*\n` +
       `*Student ID:* ${appId}\n` +
       `*Student Name:* ${formData.fullName}\n` +
-      `*Course:* ${formData.course}\n` +
-      `*Paid Amount:* PKR ${Number(paymentData.paidAmount || 0).toLocaleString()}\n` +
+      `*Course:* ${formData.course} (${selectedCourseObj.duration})\n` +
+      `*Total Course Fee:* PKR ${totalCourseFee.toLocaleString()}\n` +
+      `*Paid Amount:* PKR ${parsedPaidAmount.toLocaleString()}\n` +
+      `*Remaining Balance:* PKR ${computedRemainingFee.toLocaleString()}\n` +
       `*Method:* ${paymentData.method}\n` +
       `*Payment / TID:* ${paymentData.transactionId}\n` +
       `*WhatsApp:* ${formData.whatsappNumber}\n` +
@@ -510,10 +522,12 @@ export default function AdmissionModal({
       `Student ID: ${appId}\n` +
       `Name: ${formData.fullName}\n` +
       `Father's Name: ${formData.fatherName}\n` +
-      `Course: ${formData.course}\n` +
+      `Course: ${formData.course} (${selectedCourseObj.duration})\n` +
       `WhatsApp: ${formData.whatsappNumber}\n` +
       `Email: ${formData.email}\n` +
-      `Paid Amount: PKR ${Number(paymentData.paidAmount || 0).toLocaleString()}\n` +
+      `Total Course Fee: PKR ${totalCourseFee.toLocaleString()}\n` +
+      `Paid Amount: PKR ${parsedPaidAmount.toLocaleString()}\n` +
+      `Remaining Balance: PKR ${computedRemainingFee.toLocaleString()}\n` +
       `Payment Method: ${paymentData.method}\n` +
       `Transaction ID (TID): ${paymentData.transactionId}\n` +
       `Payment Date: ${paymentData.paymentDate}`
@@ -716,11 +730,14 @@ export default function AdmissionModal({
                   onChange={(e) => handleCourseChange(e.target.value)}
                   className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
                 >
-                  {availableCourses.map((c) => (
-                    <option key={c.id} value={c.title}>
-                      {c.title} — {c.duration} ({c.fee})
-                    </option>
-                  ))}
+                  {availableCourses.map((c) => {
+                    const p = calculateCoursePricing(c);
+                    return (
+                      <option key={c.id} value={c.title}>
+                        {c.title} — {c.duration} ({p.displayFee} · Total: PKR {p.totalFee.toLocaleString()})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -850,19 +867,27 @@ export default function AdmissionModal({
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-slate-400 block text-[11px]">Total Course Fee</span>
+                  <span className="text-slate-400 block text-[11px]">{coursePricing.feeLabel}</span>
                   <span className="text-lg font-extrabold text-amber-300 tabular-nums">
-                    {selectedCourseObj.fee}
+                    {coursePricing.displayFee}
+                  </span>
+                  <span className="block text-[11px] text-cyan-300 mt-0.5">
+                    Duration: {selectedCourseObj.duration}
                   </span>
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-slate-800/90 text-[11px]">
                 <div>
-                  <span className="text-slate-400 block">Total Fee</span>
+                  <span className="text-slate-400 block">Total Course Fee</span>
                   <span className="font-mono font-bold text-white tabular-nums">
                     PKR {totalCourseFee.toLocaleString()}
                   </span>
+                  {coursePricing.isPerMonth && coursePricing.durationMonths > 1 && (
+                    <span className="block text-[10px] text-slate-400 mt-0.5">
+                      {coursePricing.breakdownText}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span className="text-slate-400 block">Paid Amount</span>
@@ -871,7 +896,7 @@ export default function AdmissionModal({
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-slate-400 block">Remaining Fee</span>
+                  <span className="text-slate-400 block">Remaining Balance</span>
                   <span className="font-mono font-bold text-amber-300 tabular-nums">
                     PKR {computedRemainingFee.toLocaleString()}
                   </span>
@@ -959,17 +984,45 @@ export default function AdmissionModal({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Paid Amount (PKR) *
+                    Paid Amount (PKR) * <span className="text-[10px] font-normal text-cyan-300">(Enter amount you paid)</span>
                   </label>
                   <input
                     type="number"
                     required
-                    min="100"
+                    min="1"
+                    max={Math.max(totalCourseFee, 500000)}
                     value={paymentData.paidAmount}
-                    onChange={(e) => setPaymentData({ ...paymentData, paidAmount: e.target.value })}
-                    placeholder="e.g. 10000"
-                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono tabular-nums focus:outline-none"
+                    onChange={(e) => {
+                      setPaymentError('');
+                      setPaymentData({ ...paymentData, paidAmount: e.target.value });
+                    }}
+                    placeholder={`Enter amount paid (e.g. ${coursePricing.unitFee.toLocaleString()})`}
+                    className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono tabular-nums placeholder-slate-400 focus:outline-none"
                   />
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {coursePricing.isPerMonth && coursePricing.durationMonths > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentError('');
+                          setPaymentData((prev) => ({ ...prev, paidAmount: String(coursePricing.unitFee) }));
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-cyan-950/60 hover:bg-cyan-900/80 border border-cyan-500/35 text-[10px] font-mono text-cyan-200 cursor-pointer transition-colors"
+                      >
+                        1 Month: PKR {coursePricing.unitFee.toLocaleString()}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentError('');
+                        setPaymentData((prev) => ({ ...prev, paidAmount: String(totalCourseFee) }));
+                      }}
+                      className="px-2 py-0.5 rounded-md bg-amber-950/50 hover:bg-amber-900/60 border border-amber-400/35 text-[10px] font-mono text-amber-200 cursor-pointer transition-colors"
+                    >
+                      Full Course: PKR {totalCourseFee.toLocaleString()}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1086,7 +1139,7 @@ export default function AdmissionModal({
                   type="text"
                   value={paymentData.notes}
                   onChange={(e) => setPaymentData({ ...paymentData, notes: e.target.value })}
-                  placeholder="e.g. Paid full course fee / 1st installment"
+                  placeholder="e.g. Paid 1st month fee / Remaining fee will be paid next month"
                   className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none"
                 />
               </div>
@@ -1148,51 +1201,92 @@ export default function AdmissionModal({
               </p>
             </div>
 
-            {/* Email & Google Sheets / Drive Sync Status Banner */}
-            <div className={`p-3.5 rounded-2xl border text-left text-xs max-w-lg mx-auto flex items-start gap-2.5 ${
-              emailStatus.sheetsSynced || emailStatus.delivered
-                ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                : 'bg-cyan-950/40 border-cyan-500/35 text-cyan-100'
-            }`}>
-              <Mail className="w-4 h-4 shrink-0 mt-0.5 text-cyan-300" />
-              <div className="space-y-1">
-                {emailStatus.sheetsSynced ? (
-                  <>
-                    <p className="font-bold text-white">
-                      Saved to SkillAI Student Database &amp; Google Drive
-                    </p>
-                    <p>
-                      Student ID <strong>{appId}</strong> recorded with status <strong>Pending Verification</strong>.
-                      {emailStatus.receiptFolderPath ? ` Folder: ${emailStatus.receiptFolderPath}.` : ''}
-                    </p>
-                    {emailStatus.driveReceiptUrl && (
-                      <a
-                        href={emailStatus.driveReceiptUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold underline"
-                      >
-                        <span>View Uploaded Receipt in Google Drive</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                  </>
-                ) : emailStatus.delivered ? (
-                  <>
-                    <p className="font-bold text-white">Confirmation Emails Dispatched</p>
-                    <p>
-                      Student confirmation sent to <strong>{formData.email}</strong> &amp; Admin follow-up alert sent to{' '}
-                      <strong>{emailStatus.adminTarget}</strong>.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p className="font-bold text-white">Queued for Admin Review ({emailStatus.adminTarget})</p>
-                    <p>
-                      Your Student ID <strong>{appId}</strong> and payment proof are recorded in the Admin queue. Configure Google Apps Script webhook URL in server environment to auto-sync rows to &ldquo;SkillAI Student Database&rdquo;.
-                    </p>
-                  </>
+            {/* Official Slip, WhatsApp (Baileys), Email (Nodemailer) & Google Sheets / Drive Sync Banner */}
+            <div className="p-4 rounded-2xl border border-cyan-500/35 bg-[#051226] text-left text-xs max-w-lg mx-auto space-y-2.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                <span className="font-bold text-white flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                  Official Fee Slip &amp; Dispatch Status
+                </span>
+                {emailStatus.receiptNumber && (
+                  <span className="font-mono text-[10px] text-amber-300 bg-amber-500/10 border border-amber-400/30 px-2 py-0.5 rounded">
+                    {emailStatus.receiptNumber}
+                  </span>
                 )}
+              </div>
+
+              <div className="space-y-1.5 text-[11.5px]">
+                {/* WhatsApp (Baileys) Status */}
+                <div className="flex items-start gap-2">
+                  <MessageCircle className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${emailStatus.whatsappSent ? 'text-emerald-400' : 'text-amber-300'}`} />
+                  <div>
+                    <span className="font-semibold text-white">WhatsApp Fee Slip (Baileys): </span>
+                    {emailStatus.whatsappSent ? (
+                      <span className="text-emerald-300">
+                        Sent automatically to {formData.whatsappNumber} (Official Fee Slip + Drive Receipt attached).
+                      </span>
+                    ) : (
+                      <span className="text-amber-200/90">
+                        {emailStatus.whatsappReason === 'whatsapp_not_connected'
+                          ? 'Institute WhatsApp is not paired yet — you can send manually via the button below.'
+                          : emailStatus.whatsappError || 'Pending manual dispatch via WhatsApp button below.'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Gmail / Email (Nodemailer) Status */}
+                <div className="flex items-start gap-2">
+                  <Mail className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${emailStatus.studentEmailSent ? 'text-emerald-400' : 'text-amber-300'}`} />
+                  <div>
+                    <span className="font-semibold text-white">Email Fee Slip (Nodemailer): </span>
+                    {emailStatus.studentEmailSent ? (
+                      <span className="text-emerald-300">
+                        Welcome email + Official Fee Slip + Receipt sent to {formData.email}.
+                      </span>
+                    ) : (
+                      <span className="text-amber-200/90">
+                        {emailStatus.emailErrorReason === 'smtp_not_configured'
+                          ? 'SMTP credentials are not active on server yet; admission queued for Admin review.'
+                          : 'Could not dispatch email right now — Admin has your record.'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Google Sheets & Drive Archive */}
+                <div className="flex items-start gap-2">
+                  <FileText className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${emailStatus.sheetsSynced ? 'text-emerald-400' : 'text-cyan-300'}`} />
+                  <div className="space-y-1">
+                    {emailStatus.sheetsSynced ? (
+                      <>
+                        <span className="font-semibold text-white">Google Sheets &amp; Drive: </span>
+                        <span className="text-emerald-300">
+                          Saved ({appId}
+                          {emailStatus.receiptFetchedFromDrive ? ' · Receipt fetched from Drive' : ''}).
+                          {emailStatus.receiptFolderPath ? ` Folder: ${emailStatus.receiptFolderPath}` : ''}
+                        </span>
+                        {emailStatus.driveReceiptUrl && (
+                          <div>
+                            <a
+                              href={emailStatus.driveReceiptUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold underline"
+                            >
+                              <span>View Uploaded Receipt in Google Drive</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-slate-300">
+                        <strong className="text-white">Admin Queue:</strong> Student ID <strong>{appId}</strong> queued for {emailStatus.adminTarget}.
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 

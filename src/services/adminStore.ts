@@ -10,6 +10,7 @@ import {
 } from '../types';
 import { COURSES, INSTITUTE_INFO } from '../data/instituteData';
 import { portalStore } from './portalStore';
+import { calculateCoursePricing } from './feeCalculator';
 import {
   checkRateLimit,
   recordFailedAttempt,
@@ -307,6 +308,19 @@ class AdminStore {
             localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(parsedCourses));
           }
           localStorage.setItem(DECEMBER_SPECIAL_MIGRATION_KEY, '1');
+        }
+
+        let normalizedCoursesChanged = false;
+        parsedCourses = parsedCourses.map((course) => {
+          const pricing = calculateCoursePricing(course);
+          if (pricing.isPerMonth && course.fee !== pricing.displayFee) {
+            normalizedCoursesChanged = true;
+            return { ...course, fee: pricing.displayFee, feePKR: pricing.unitFee };
+          }
+          return course;
+        });
+        if (normalizedCoursesChanged) {
+          localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(parsedCourses));
         }
 
         this.courses = parsedCourses;
@@ -671,7 +685,8 @@ class AdminStore {
             email: student.email,
             course: student.enrolledCourse,
             mode: student.enrolledCourses?.[0]?.mode || 'Online + Physical',
-            timing: student.enrolledCourses?.[0]?.timing || 'Evening'
+            timing: student.enrolledCourses?.[0]?.timing || 'Evening',
+            paymentProof: student.paymentProof || app?.paymentProof
           })
         }).catch(() => {});
       }
@@ -908,13 +923,15 @@ class AdminStore {
 
   public addCourse(data: Partial<Course>): Course {
     const id = data.id || `course-${Date.now()}`;
+    const duration = data.duration || '3 Months';
     const feePKR = data.feePKR || (typeof data.fee === 'string' ? parseInt(data.fee.replace(/\D/g, '') || '15000', 10) : 15000);
+    const pricing = calculateCoursePricing({ fee: data.fee, feePKR, duration });
     const newCourse: Course = {
       id,
       title: data.title || 'New Skill Program',
       tagline: data.tagline || 'Master Future-Ready Skills',
       description: data.description || 'Comprehensive hands-on training with real-world projects.',
-      duration: data.duration || '3 Months',
+      duration,
       level: data.level || 'Beginner to Advanced',
       iconName: data.iconName || 'Bot',
       category: data.category || 'ai',
@@ -922,7 +939,7 @@ class AdminStore {
       color: data.color || 'from-cyan-500 to-blue-600',
       popular: data.popular ?? false,
       mode: data.mode || 'Physical + Online Live',
-      fee: data.fee || `PKR ${feePKR.toLocaleString()}`,
+      fee: pricing.displayFee,
       feePKR,
       theoryPercentage: data.theoryPercentage || 30,
       practicalPercentage: data.practicalPercentage || 70,
@@ -955,7 +972,12 @@ class AdminStore {
     if (updates.fee && !updates.feePKR) {
       updates.feePKR = parseInt(updates.fee.replace(/\D/g, '') || '0', 10);
     }
-    Object.assign(course, updates);
+    const merged = { ...course, ...updates };
+    const pricing = calculateCoursePricing(merged);
+    Object.assign(course, updates, {
+      fee: pricing.displayFee,
+      feePKR: pricing.unitFee
+    });
     this.saveToStorage();
     return course;
   }

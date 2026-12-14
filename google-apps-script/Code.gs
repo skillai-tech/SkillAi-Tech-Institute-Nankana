@@ -75,6 +75,10 @@ function doPost(e) {
       });
     }
 
+    if (payload.action === 'fetch_receipt') {
+      return handleFetchReceipt_(payload);
+    }
+
     var sheet = getOrCreateDatabaseSheet_(props);
 
     if (payload.action === 'update_verification') {
@@ -245,6 +249,46 @@ function handleVerificationUpdate_(sheet, payload) {
   }
 
   return jsonResponse({ ok: false, error: 'Student ID not found in sheet.' });
+}
+
+function handleFetchReceipt_(payload) {
+  var fileId = cleanStr_(payload.fileId, 160);
+  if (!fileId || !/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
+    return jsonResponse({
+      ok: false,
+      code: 'INVALID_FILE_ID',
+      error: 'A valid Google Drive fileId is required.'
+    });
+  }
+
+  try {
+    var file = DriveApp.getFileById(fileId);
+    if (!file) {
+      return jsonResponse({ ok: false, code: 'FILE_NOT_FOUND', error: 'Receipt file not found in Google Drive.' });
+    }
+    var size = file.getSize();
+    if (size > 8 * 1024 * 1024) {
+      return jsonResponse({ ok: false, code: 'FILE_TOO_LARGE', error: 'Receipt file exceeds 8 MB limit.' });
+    }
+    var blob = file.getBlob();
+    var mimeType = blob.getContentType() || 'application/octet-stream';
+    var base64Data = Utilities.base64Encode(blob.getBytes());
+
+    return jsonResponse({
+      ok: true,
+      fileId: file.getId(),
+      fileName: file.getName(),
+      mimeType: mimeType,
+      fileUrl: file.getUrl(),
+      base64Data: base64Data
+    });
+  } catch (err) {
+    return jsonResponse({
+      ok: false,
+      code: 'DRIVE_FETCH_ERROR',
+      error: err && err.message ? String(err.message) : 'Failed to fetch receipt from Google Drive.'
+    });
+  }
 }
 
 function getOrCreateDatabaseSheet_(props) {

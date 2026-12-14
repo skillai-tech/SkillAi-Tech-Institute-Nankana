@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { adminStore } from '../services/adminStore';
 import { DECEMBER_SPECIAL_PROGRAM } from '../data/instituteData';
+import { calculateCoursePricing } from '../services/feeCalculator';
 import { Course } from '../types';
 import TiltCard from './TiltCard';
 import DecemberCountdown from './DecemberCountdown';
@@ -230,7 +231,19 @@ export default function CoursesSection({
                         <span>{course.duration}</span>
                       </div>
                       <div className="text-right font-bold text-amber-300 font-mono tabular-nums">
-                        {course.fee}
+                        {(() => {
+                          const pricing = calculateCoursePricing(course);
+                          return (
+                            <div>
+                              <div>{pricing.displayFee}</div>
+                              {pricing.isPerMonth && pricing.durationMonths > 1 && (
+                                <div className="text-[10px] font-normal text-cyan-300">
+                                  Total: PKR {pricing.totalFee.toLocaleString()}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     <div className="text-[11px] text-slate-400">
                       {course.level}

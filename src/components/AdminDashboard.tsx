@@ -48,6 +48,7 @@ import { AdminHeader } from './admin/AdminHeader';
 import { AdminSidebar, AdminTab } from './admin/AdminSidebar';
 import { AdminDashboardOverview } from './admin/AdminDashboardOverview';
 import { WebsiteCMSManager } from './admin/WebsiteCMSManager';
+import { WhatsAppBaileysPanel } from './admin/WhatsAppBaileysPanel';
 import { 
   AddStudentModal,
   EditStudentModal, 
@@ -75,6 +76,7 @@ import {
 import { adminStore } from '../services/adminStore';
 import { websiteStore } from '../services/websiteStore';
 import { knowledgeBaseService } from '../services/knowledgeBaseService';
+import { calculateCoursePricing } from '../services/feeCalculator';
 import {
   canAccessAdminTab,
   canPerformAdminAction,
@@ -114,6 +116,7 @@ export default function AdminDashboard({
   const [adminPasswordInput, setAdminPasswordInput] = useState('');
   const [adminAuthError, setAdminAuthError] = useState('');
   const [isVerifyingAdmin, setIsVerifyingAdmin] = useState(false);
+  const [adminServerToken, setAdminServerToken] = useState('');
 
   const [settingsEmail, setSettingsEmail] = useState(() => adminStore.getPrimaryAdminEmail());
   const [settingsCurrentPassword, setSettingsCurrentPassword] = useState('');
@@ -287,6 +290,7 @@ export default function AdminDashboard({
   const handleCloseAdmin = () => {
     adminStore.signOutAdmin();
     setIsAdminAuthenticated(false);
+    setAdminServerToken('');
     setAdminPasswordInput('');
     setAdminAuthError('');
     onClose();
@@ -295,6 +299,7 @@ export default function AdminDashboard({
   const handleAdminSignOut = () => {
     adminStore.signOutAdmin();
     setIsAdminAuthenticated(false);
+    setAdminServerToken('');
     setAdminPasswordInput('');
     setAdminAuthError('');
   };
@@ -311,6 +316,25 @@ export default function AdminDashboard({
     try {
       const res = await adminStore.verifyAdminCredentials(adminEmailInput, adminPasswordInput);
       if (res.ok) {
+        try {
+          const sessResp = await fetch('/api/admin/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              email: adminEmailInput.trim(),
+              password: adminPasswordInput
+            })
+          });
+          if (sessResp.ok) {
+            const sessJson = await sessResp.json().catch(() => ({}));
+            if (typeof sessJson?.token === 'string') {
+              setAdminServerToken(sessJson.token);
+            }
+          }
+        } catch {
+          // Non-fatal
+        }
         setIsAdminAuthenticated(true);
         setAdminPasswordInput('');
         setAdminAuthError('');
@@ -352,6 +376,17 @@ export default function AdminDashboard({
       settingsNewPassword
     );
     if (res.ok) {
+      if (settingsNewPassword && adminServerToken) {
+        fetch('/api/admin/session/update', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-skillai-admin-token': adminServerToken
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ newPassword: settingsNewPassword })
+        }).catch(() => {});
+      }
       setSettingsCurrentPassword('');
       setSettingsNewPassword('');
       setSettingsConfirmPassword('');
@@ -1151,7 +1186,21 @@ export default function AdminDashboard({
                           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
                             {course.categoryLabel}
                           </span>
-                          <span className="text-xs font-bold text-amber-400 font-mono">{course.fee}</span>
+                          <div className="text-right font-mono">
+                            {(() => {
+                              const p = calculateCoursePricing(course);
+                              return (
+                                <>
+                                  <span className="text-xs font-bold text-amber-400 block">{p.displayFee}</span>
+                                  {p.isPerMonth && p.durationMonths > 1 && (
+                                    <span className="text-[10px] text-cyan-300 block">
+                                      Total: PKR {p.totalFee.toLocaleString()}
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
+                          </div>
                         </div>
                         <h3 className="font-bold text-white text-sm font-display">{course.title}</h3>
                         <p className="text-xs text-slate-300 line-clamp-2">{course.description}</p>
@@ -1652,8 +1701,22 @@ export default function AdminDashboard({
                             </td>
                             <td className="py-3 px-3 text-slate-300">{s.enrolledCourse}</td>
                             <td className="py-3 px-3 font-mono">PKR {s.feeRecord.totalFee.toLocaleString()}</td>
-                            <td className="py-3 px-3 font-mono text-emerald-400">PKR {s.feeRecord.paidAmount.toLocaleString()}</td>
-                            <td className="py-3 px-3 font-mono text-rose-400">PKR {s.feeRecord.remainingAmount.toLocaleString()}</td>
+                            <td className="py-3 px-3 font-mono text-emerald-400">
+                              <div>PKR {s.feeRecord.paidAmount.toLocaleString()}</div>
+                              {s.feeRecord.paidAmount === 0 && s.paymentProof && s.paymentProof.paidAmount > 0 && s.paymentProof.verificationStatus === 'Pending Verification' && (
+                                <div className="text-[10px] text-amber-300">
+                                  Submitted: PKR {s.paymentProof.paidAmount.toLocaleString()} (Pending)
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 font-mono text-rose-400">
+                              <div>PKR {s.feeRecord.remainingAmount.toLocaleString()}</div>
+                              {s.feeRecord.paidAmount === 0 && s.paymentProof && s.paymentProof.paidAmount > 0 && s.paymentProof.verificationStatus === 'Pending Verification' && (
+                                <div className="text-[10px] text-cyan-300">
+                                  After Verify: PKR {Math.max(0, s.feeRecord.totalFee - s.paymentProof.paidAmount).toLocaleString()}
+                                </div>
+                              )}
+                            </td>
                             <td className="py-3 px-3">
                               <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                                 s.feeStatus === 'Paid' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
@@ -1848,8 +1911,14 @@ export default function AdminDashboard({
                                   </button>
                                 )}
                                 <div className="space-y-0.5 text-[11px]">
-                                  <p className="font-bold text-amber-300 flex items-center gap-2">
-                                    <span>Fee Payment Proof: PKR {app.paymentProof.paidAmount.toLocaleString()} ({app.paymentProof.method})</span>
+                                  <p className="font-bold text-amber-300 flex flex-wrap items-center gap-2">
+                                    <span>
+                                      Fee Proof: Paid PKR {app.paymentProof.paidAmount.toLocaleString()}
+                                      {typeof app.paymentProof.totalFee === 'number' && app.paymentProof.totalFee > 0
+                                        ? ` / Total PKR ${app.paymentProof.totalFee.toLocaleString()} · Remaining PKR ${Math.max(0, app.paymentProof.totalFee - app.paymentProof.paidAmount).toLocaleString()}`
+                                        : ''}
+                                      {` (${app.paymentProof.method})`}
+                                    </span>
                                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                       app.paymentProof.verificationStatus === 'Verified'
                                         ? 'bg-emerald-500/20 text-emerald-300'
@@ -2307,9 +2376,11 @@ export default function AdminDashboard({
                   </div>
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-mono">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    n8n Webhook Active
+                    Auto-Slip Pipeline Active
                   </span>
                 </div>
+
+                <WhatsAppBaileysPanel adminToken={adminServerToken} />
 
                 <div className="space-y-3">
                   {automationLogs.map((log) => (
@@ -2826,7 +2897,8 @@ export default function AdminDashboard({
                 </div>
 
                 {activeTab === 'settings' && (
-                  canPerformAdminAction(activeRole, 'manage_admin_credentials') ? (
+                  <div className="space-y-6">
+                  {canPerformAdminAction(activeRole, 'manage_admin_credentials') ? (
                     <form onSubmit={handleUpdateAdminSecurity} className="p-6 rounded-2xl bg-[#061226] border border-amber-500/30 text-xs space-y-4 max-w-2xl">
                       <div className="pb-3 border-b border-slate-800">
                         <h3 className="text-lg font-bold font-display text-white flex items-center gap-2">
@@ -2911,7 +2983,9 @@ export default function AdminDashboard({
                         </p>
                       </div>
                     </div>
-                  )
+                  )}
+                  <WhatsAppBaileysPanel adminToken={adminServerToken} />
+                  </div>
                 )}
               </div>
             )}
@@ -3068,10 +3142,12 @@ export default function AdminDashboard({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 p-3.5 rounded-2xl bg-[#030914] border border-slate-800 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3.5 rounded-2xl bg-[#030914] border border-slate-800 text-xs">
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Payment Method</span>
-                  <span className="font-semibold text-white">{inspectingSlip.proof.method}</span>
+                  <span className="text-slate-400 block text-[10px]">Total Course Fee</span>
+                  <span className="font-bold text-white tabular-nums">
+                    PKR {(inspectingSlip.proof.totalFee || inspectingSlip.proof.paidAmount).toLocaleString()}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px]">Paid Amount</span>
@@ -3080,8 +3156,18 @@ export default function AdminDashboard({
                   </span>
                 </div>
                 <div>
+                  <span className="text-slate-400 block text-[10px]">Remaining Balance</span>
+                  <span className="font-bold text-amber-300 tabular-nums">
+                    PKR {Math.max(0, (inspectingSlip.proof.totalFee || inspectingSlip.proof.paidAmount) - inspectingSlip.proof.paidAmount).toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Payment Method</span>
+                  <span className="font-semibold text-white">{inspectingSlip.proof.method}</span>
+                </div>
+                <div>
                   <span className="text-slate-400 block text-[10px]">Transaction / Payment ID</span>
-                  <span className="font-mono font-bold text-amber-300">{inspectingSlip.proof.transactionId}</span>
+                  <span className="font-mono font-bold text-cyan-300">{inspectingSlip.proof.transactionId}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px]">Payment Date</span>
@@ -3323,11 +3409,19 @@ export default function AdminDashboard({
 
               <div className="p-3.5 rounded-xl bg-[#030914] border border-slate-800 text-xs space-y-1.5">
                 <div className="font-semibold text-cyan-300">Financial Ledger:</div>
-                <div className="flex justify-between text-slate-300">
+                <div className="flex flex-wrap justify-between gap-2 text-slate-300">
                   <span>Total Fee: PKR {selectedStudentForDetail.feeRecord.totalFee.toLocaleString()}</span>
-                  <span>Paid: PKR {selectedStudentForDetail.feeRecord.paidAmount.toLocaleString()}</span>
+                  <span className="text-emerald-400">Paid: PKR {selectedStudentForDetail.feeRecord.paidAmount.toLocaleString()}</span>
                   <span className="text-rose-400 font-bold">Remaining: PKR {selectedStudentForDetail.feeRecord.remainingAmount.toLocaleString()}</span>
                 </div>
+                {selectedStudentForDetail.feeRecord.paidAmount === 0 &&
+                  selectedStudentForDetail.paymentProof &&
+                  selectedStudentForDetail.paymentProof.paidAmount > 0 &&
+                  selectedStudentForDetail.paymentProof.verificationStatus === 'Pending Verification' && (
+                    <div className="text-[11px] text-amber-300 pt-1 border-t border-slate-800/80">
+                      Pending Slip Proof: PKR {selectedStudentForDetail.paymentProof.paidAmount.toLocaleString()} paid · Remaining after verification: PKR {Math.max(0, selectedStudentForDetail.feeRecord.totalFee - selectedStudentForDetail.paymentProof.paidAmount).toLocaleString()}
+                    </div>
+                  )}
               </div>
 
               <div className="pt-2 flex flex-wrap gap-2">

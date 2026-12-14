@@ -1,6 +1,7 @@
 import { X, Clock, Award, CheckCircle2, BookOpen, Sparkles, ArrowRight, MessageCircle, Wrench } from 'lucide-react';
 import { Course } from '../types';
 import { DECEMBER_SPECIAL_PROGRAM } from '../data/instituteData';
+import { calculateCoursePricing } from '../services/feeCalculator';
 import DecemberCountdown from './DecemberCountdown';
 
 interface CourseModalProps {
@@ -11,6 +12,8 @@ interface CourseModalProps {
 
 export default function CourseModal({ course, onClose, onEnroll }: CourseModalProps) {
   if (!course) return null;
+
+  const pricing = calculateCoursePricing(course);
 
   const whatsappInquiryUrl = `https://wa.me/923014870303?text=${encodeURIComponent(
     `Assalam o Alaikum SkillAI Institute, I want more details about the "${course.title}" course (Fees, Timings, Syllabus).`
@@ -74,10 +77,15 @@ export default function CourseModal({ course, onClose, onEnroll }: CourseModalPr
             </span>
           </div>
           <div>
-            <span className="text-slate-400 block mb-0.5">Fee</span>
-            <span className="font-bold text-amber-400">
-              {course.fee}
+            <span className="text-slate-400 block mb-0.5">{pricing.feeLabel}</span>
+            <span className="font-bold text-amber-400 block">
+              {pricing.displayFee}
             </span>
+            {pricing.isPerMonth && pricing.durationMonths > 1 && (
+              <span className="text-[10px] text-cyan-300 font-mono block mt-0.5">
+                Total ({pricing.durationMonths} mo): PKR {pricing.totalFee.toLocaleString()}
+              </span>
+            )}
           </div>
         </div>
 

@@ -3,6 +3,7 @@ import { X, CheckCircle2, AlertCircle, Send, Printer, User, CreditCard, Clock, C
 import { PortalStudent, Course, InstructorProfile, ScheduledClassSession, AssignmentItem, BlogPost } from '../../types';
 import { COURSES } from '../../data/instituteData';
 import { adminStore } from '../../services/adminStore';
+import { calculateCoursePricing } from '../../services/feeCalculator';
 
 // --- 1. ADD STUDENT MODAL ---
 interface AddStudentModalProps {
@@ -42,6 +43,11 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({ isOpen, onClos
 
   if (!isOpen) return null;
 
+  const selectedCourseObj = courseOptions.find((c) => c.title === form.course) || courseOptions[0] || COURSES[0];
+  const selectedPricing = calculateCoursePricing(selectedCourseObj);
+  const initialPaidNum = Math.max(0, parseInt(form.initialPaid, 10) || 0);
+  const computedRemaining = Math.max(0, selectedPricing.totalFee - initialPaidNum);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.fullName.trim() || !form.whatsappNumber.trim()) return;
@@ -56,7 +62,8 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({ isOpen, onClos
       course: form.course,
       mode: form.mode,
       timing: form.timing,
-      initialPaid: parseInt(form.initialPaid, 10) || 0
+      totalFee: selectedPricing.totalFee,
+      initialPaid: initialPaidNum
     });
     onClose();
   };
@@ -126,11 +133,14 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({ isOpen, onClos
               onChange={(e) => setForm({ ...form, course: e.target.value })}
               className="w-full bg-[#030914] border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none"
             >
-              {courseOptions.map((c) => (
-                <option key={c.id} value={c.title}>
-                  {c.title} ({c.fee})
-                </option>
-              ))}
+              {courseOptions.map((c) => {
+                const p = calculateCoursePricing(c);
+                return (
+                  <option key={c.id} value={c.title}>
+                    {c.title} ({p.displayFee} · Total: PKR {p.totalFee.toLocaleString()})
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -164,10 +174,19 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({ isOpen, onClos
             <label className="font-semibold block mb-1">Initial Fee Paid (PKR)</label>
             <input
               type="number"
+              min="0"
               value={form.initialPaid}
               onChange={(e) => setForm({ ...form, initialPaid: e.target.value })}
               className="w-full bg-[#030914] border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none"
             />
+            <div className="mt-2 p-2.5 rounded-xl bg-[#030914] border border-slate-800 flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">
+                Total ({selectedPricing.breakdownText}): <strong className="text-white">PKR {selectedPricing.totalFee.toLocaleString()}</strong>
+              </span>
+              <span className="text-amber-300 font-mono font-bold">
+                Remaining: PKR {computedRemaining.toLocaleString()}
+              </span>
+            </div>
           </div>
 
           <div className="pt-2">
@@ -692,13 +711,18 @@ export const AddCourseModal: React.FC<AddCourseModalProps> = ({
     e.preventDefault();
     if (!form.title.trim()) return;
 
-    const feeNum = parseInt(form.fee, 10) || 15000;
+    const feeNum = parseInt(form.fee.replace(/\D/g, ''), 10) || 15000;
     const catLabels: Record<string, string> = {
       ai: 'AI & Automation',
       development: 'Development',
       data: 'Data & Analytics',
       digital: 'Digital Skills'
     };
+    const previewPricing = calculateCoursePricing({
+      fee: `PKR ${feeNum.toLocaleString()}`,
+      feePKR: feeNum,
+      duration: form.duration
+    });
 
     onAdd({
       title: form.title.trim(),
@@ -709,7 +733,7 @@ export const AddCourseModal: React.FC<AddCourseModalProps> = ({
       duration: form.duration,
       level: form.level,
       mode: form.mode,
-      fee: `PKR ${feeNum.toLocaleString()}`,
+      fee: previewPricing.displayFee,
       feePKR: feeNum,
       skillsList: form.skills.split(',').map(s => s.trim()).filter(Boolean),
       theoryPercentage: form.theoryPercentage,
@@ -759,13 +783,13 @@ export const AddCourseModal: React.FC<AddCourseModalProps> = ({
               </select>
             </div>
             <div>
-              <label className="font-semibold block mb-1">Course Fee (PKR) *</label>
+              <label className="font-semibold block mb-1">Monthly Fee (PKR) *</label>
               <input
                 required
                 type="number"
                 value={form.fee}
                 onChange={(e) => setForm({ ...form, fee: e.target.value })}
-                placeholder="15000"
+                placeholder="5000"
                 className="w-full bg-[#030914] border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-400"
               />
             </div>
@@ -879,7 +903,7 @@ export const EditCourseModal: React.FC<EditCourseModalProps> = ({
         title: course.title,
         category: course.category,
         duration: course.duration,
-        fee: String(course.feePKR || course.fee),
+        fee: course.fee || String(course.feePKR || ''),
         level: course.level,
         mode: course.mode,
         description: course.description,
@@ -894,14 +918,19 @@ export const EditCourseModal: React.FC<EditCourseModalProps> = ({
     e.preventDefault();
     if (!form.title.trim()) return;
 
-    const feeNum = parseInt(form.fee, 10) || course.feePKR || 15000;
+    const feeNum = parseInt(form.fee.replace(/\D/g, ''), 10) || course.feePKR || 15000;
+    const computedPricing = calculateCoursePricing({
+      fee: form.fee,
+      feePKR: feeNum,
+      duration: form.duration
+    });
     onUpdate(course.id, {
       title: form.title.trim(),
       category: form.category,
       duration: form.duration,
       level: form.level,
       mode: form.mode,
-      fee: `PKR ${feeNum.toLocaleString()}`,
+      fee: computedPricing.displayFee,
       feePKR: feeNum,
       description: form.description.trim(),
       skillsList: form.skills.split(',').map(s => s.trim()).filter(Boolean)
@@ -949,7 +978,7 @@ export const EditCourseModal: React.FC<EditCourseModalProps> = ({
               </select>
             </div>
             <div>
-              <label className="font-semibold block mb-1">Fee (PKR) *</label>
+              <label className="font-semibold block mb-1">Monthly Fee (PKR) *</label>
               <input
                 required
                 type="text"

@@ -13,6 +13,7 @@ import {
   sanitizeReceiptUrl,
   sanitizeTextInput
 } from './securityService';
+import { calculateCoursePricing } from './feeCalculator';
 
 const STORAGE_KEY = 'skillai_lms_students_v2';
 const CURRENT_STUDENT_KEY = 'skillai_lms_current_id_v2';
@@ -1820,6 +1821,7 @@ class PortalStore {
       mode: string;
       timing: string;
       password?: string;
+      totalFee?: number;
       paymentProof?: FeePaymentProof;
     },
     options?: { autoApprove?: boolean; preferredStudentId?: string }
@@ -1840,7 +1842,18 @@ class PortalStore {
     const matchingCourse =
       allCourses.find(c => normalizeMatchText(c.title) === normalizeMatchText(data.course)) ||
       allCourses[0];
-    const totalFee = data.paymentProof?.totalFee ?? matchingCourse?.feePKR ?? 15000;
+    const calculatedTotalFee = calculateCoursePricing(matchingCourse).totalFee;
+    const totalFee =
+      typeof data.paymentProof?.totalFee === 'number' && data.paymentProof.totalFee > 0
+        ? Math.round(data.paymentProof.totalFee)
+        : typeof data.totalFee === 'number' && data.totalFee > 0
+        ? Math.round(data.totalFee)
+        : calculatedTotalFee || 15000;
+    const submittedPaid = Math.max(0, Math.round(Number(data.paymentProof?.paidAmount) || 0));
+    const initialVerifiedPaid = isAutoApproved && data.paymentProof && submittedPaid > 0 ? submittedPaid : 0;
+    const initialRemaining = Math.max(0, totalFee - initialVerifiedPaid);
+    const initialFeeStatus: PortalStudent['feeStatus'] =
+      initialRemaining <= 0 && totalFee > 0 ? 'Paid' : 'Installment Due';
     const rawPassword = data.password?.trim() || 'pass123';
 
     const newStudent: PortalStudent = {
@@ -1872,7 +1885,7 @@ class PortalStore {
       ],
       progressPercent: 0,
       attendancePercent: 100,
-      feeStatus: 'Installment Due',
+      feeStatus: initialFeeStatus,
       nextClass: `First Class: ${data.timing} (${data.mode})`,
       nextClassLink: 'https://zoom.us/j/skillai-live-welcome',
       attendance: {
@@ -1893,10 +1906,21 @@ class PortalStore {
       },
       feeRecord: {
         totalFee,
-        paidAmount: 0,
-        remainingAmount: totalFee,
-        status: 'Installment Due',
-        history: []
+        paidAmount: initialVerifiedPaid,
+        remainingAmount: initialRemaining,
+        status: initialFeeStatus,
+        history: initialVerifiedPaid > 0 && data.paymentProof
+          ? [
+              {
+                id: `pay-${Date.now()}`,
+                date: data.paymentProof.paymentDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+                amount: initialVerifiedPaid,
+                method: data.paymentProof.method || 'Online Transfer',
+                tid: data.paymentProof.transactionId || `VER-${Date.now()}`,
+                status: 'Paid'
+              }
+            ]
+          : []
       },
       paymentProof: data.paymentProof
         ? {

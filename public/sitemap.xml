@@ -1,45 +1,63 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://skillai.pk/</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>weekly</changefreq>
+    <loc>/</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://skillai.pk/#courses</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
+    <loc>/december-special</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.98</priority>
   </url>
   <url>
-    <loc>https://skillai.pk/#services</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
+    <loc>/courses/ai-automation-agentic-ai-engineering</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.95</priority>
+  </url>
+  <url>
+    <loc>/courses/agentic-ai-automation</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.90</priority>
+  </url>
+  <url>
+    <loc>/courses/ai-chatbot-voice-agent</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.88</priority>
+  </url>
+  <url>
+    <loc>/courses/python-programming</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>/courses/full-stack-web-development</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://skillai.pk/#projects</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>/courses/ai-for-everyone</loc>
+    <lastmod>2026-12-13</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.82</priority>
   </url>
   <url>
-    <loc>https://skillai.pk/#verify-cert</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>/privacy-policy</loc>
+    <lastmod>2026-12-13</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
+    <priority>0.35</priority>
   </url>
   <url>
-    <loc>https://skillai.pk/#faq</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>/terms-and-conditions</loc>
+    <lastmod>2026-12-13</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://skillai.pk/#blog</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.85</priority>
+    <priority>0.35</priority>
   </url>
 </urlset>

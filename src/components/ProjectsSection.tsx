@@ -63,7 +63,9 @@ export default function ProjectsSection() {
         <div className="w-full aspect-video rounded-xl bg-[#0b162c] border border-cyan-500/25 overflow-hidden relative flex items-center justify-center">
           <img
             src={project.thumbnailUrl}
-            alt={project.title}
+            alt={`${project.title} — student AI project by ${project.studentName}`}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() =>
               setFailedThumbIds((prev) => ({ ...prev, [project.id]: true }))
@@ -90,7 +92,7 @@ export default function ProjectsSection() {
                 Yes! We start with foundational logic & visual tools.
               </div>
             </div>
-            <div className="h-5 rounded bg-slate-800/60 flex items-center px-2 text-[9px] text-slate-500">
+            <div className="h-5 rounded bg-slate-800/60 flex items-center px-2 text-[9px] text-slate-400">
               Type your message...
             </div>
           </div>
@@ -127,7 +129,7 @@ export default function ProjectsSection() {
               <div className="w-2.5 h-2.5 rounded-full bg-rose-500/60" />
               <div className="w-2.5 h-2.5 rounded-full bg-amber-500/60" />
               <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/60" />
-              <div className="text-[10px] text-slate-500 font-mono ml-1.5 truncate">
+              <div className="text-[10px] text-slate-400 font-mono ml-1.5 truncate">
                 https://modernstore.pk
               </div>
             </div>
@@ -302,7 +304,7 @@ export default function ProjectsSection() {
                       {project.studentName.charAt(0)}
                     </span>
                     <span className="font-medium text-slate-200">{project.studentName}</span>
-                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-400" aria-hidden="true">·</span>
                     <span className="text-[11px] text-cyan-400/90 font-mono truncate">
                       {project.course}
                     </span>
@@ -372,7 +374,9 @@ export default function ProjectsSection() {
                 <div className="rounded-2xl overflow-hidden bg-[#0b162c] border border-cyan-500/25 aspect-video flex items-center justify-center">
                   <img
                     src={selectedProject.thumbnailUrl}
-                    alt={selectedProject.title}
+                    alt={`${selectedProject.title} — student AI project demo`}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain"
                   />

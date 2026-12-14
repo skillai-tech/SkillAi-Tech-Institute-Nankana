@@ -42,7 +42,9 @@ export default function AboutSection({ onOpenApplyModal }: AboutSectionProps) {
                 <div className="relative rounded-2xl overflow-hidden aspect-[4/3]">
                   <img
                     src={!imgError && about.labImageUrl ? about.labImageUrl : labClassImage}
-                    alt="SkillAI Modern Computer Lab Classroom"
+                    alt="SkillAI Tech Institute Nankana Sahib modern computer lab and AI training classroom"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setImgError(true)}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"

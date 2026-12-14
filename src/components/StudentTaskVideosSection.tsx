@@ -251,7 +251,9 @@ export default function StudentTaskVideosSection() {
                         {showImage ? (
                           <img
                             src={thumbSrc}
-                            alt={video.title}
+                            alt={`${video.title} — ${video.studentName} (${video.course})`}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={() =>
                               setFailedThumbIds((prev) => ({ ...prev, [video.id]: true }))
@@ -406,6 +408,8 @@ export default function StudentTaskVideosSection() {
                     <img
                       src={activeVideo.thumbnailUrl}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
                       className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
                     />
                   )}

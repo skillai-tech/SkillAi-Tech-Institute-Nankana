@@ -1,17 +1,14 @@
 import { useState, useEffect } from 'react';
-import { 
-  MapPin, 
-  Phone, 
-  Mail, 
-  MessageCircle, 
-  ArrowUp, 
-  Facebook, 
-  Instagram, 
-  Youtube, 
-  Linkedin,
+import {
+  MapPin,
+  Phone,
+  Mail,
+  MessageCircle,
+  ArrowUp,
   Navigation,
   ShieldCheck,
-  UserCheck
+  UserCheck,
+  Cookie
 } from 'lucide-react';
 import { INSTITUTE_INFO } from '../data/instituteData';
 import { adminStore } from '../services/adminStore';
@@ -23,12 +20,16 @@ interface FooterProps {
   onOpenStudentPortal: () => void;
   onOpenAdminDashboard?: () => void;
   onSelectCourse: (courseId: string) => void;
+  onNavigatePath?: (path: string) => void;
+  onOpenCookieSettings?: () => void;
 }
 
 export default function Footer({
   onOpenStudentPortal,
   onOpenAdminDashboard,
-  onSelectCourse
+  onSelectCourse,
+  onNavigatePath,
+  onOpenCookieSettings
 }: FooterProps) {
   const [courses, setCourses] = useState<Course[]>(() => adminStore.getCourses());
 
@@ -61,52 +62,43 @@ export default function Footer({
               Empowering youth, students, and professionals in Nankana Sahib with hands-on AI engineering, agentic automation, modern programming, and global freelancing capabilities.
             </p>
 
-            {/* Social Icons */}
+            {/* Verified Direct Channels */}
             <div className="flex items-center gap-2.5 pt-1">
-              <a
-                href="https://facebook.com"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Facebook"
-                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-300 hover:text-cyan-400 hover:border-cyan-500/40 transition-colors"
-              >
-                <Facebook className="w-4 h-4" />
-              </a>
-              <a
-                href="https://instagram.com"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Instagram"
-                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-300 hover:text-pink-400 hover:border-pink-500/40 transition-colors"
-              >
-                <Instagram className="w-4 h-4" />
-              </a>
-              <a
-                href="https://youtube.com"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="YouTube"
-                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-300 hover:text-red-400 hover:border-red-500/40 transition-colors"
-              >
-                <Youtube className="w-4 h-4" />
-              </a>
-              <a
-                href="https://linkedin.com"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="LinkedIn"
-                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-300 hover:text-blue-400 hover:border-blue-500/40 transition-colors"
-              >
-                <Linkedin className="w-4 h-4" />
-              </a>
               <a
                 href={INSTITUTE_INFO.whatsappUrl}
                 target="_blank"
                 rel="noreferrer"
-                aria-label="WhatsApp"
-                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-300 hover:text-emerald-400 hover:border-emerald-500/40 transition-colors"
+                aria-label="WhatsApp SkillAI Tech Institute"
+                title="WhatsApp SkillAI"
+                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-200 hover:text-emerald-400 hover:border-emerald-500/40 transition-colors"
               >
                 <MessageCircle className="w-4 h-4" />
+              </a>
+              <a
+                href={`tel:${INSTITUTE_INFO.phone}`}
+                aria-label="Call SkillAI Tech Institute"
+                title="Call 0301-4870303"
+                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-200 hover:text-cyan-400 hover:border-cyan-500/40 transition-colors"
+              >
+                <Phone className="w-4 h-4" />
+              </a>
+              <a
+                href={`mailto:${INSTITUTE_INFO.email}`}
+                aria-label="Email SkillAI Tech Institute"
+                title="Email SkillAI"
+                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-200 hover:text-cyan-400 hover:border-cyan-500/40 transition-colors"
+              >
+                <Mail className="w-4 h-4" />
+              </a>
+              <a
+                href={INSTITUTE_INFO.mapsUrl}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="SkillAI Campus Google Maps Directions"
+                title="Google Maps Location"
+                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-700/60 flex items-center justify-center text-slate-200 hover:text-amber-300 hover:border-amber-400/40 transition-colors"
+              >
+                <MapPin className="w-4 h-4" />
               </a>
             </div>
           </div>
@@ -119,6 +111,20 @@ export default function Footer({
             <ul className="space-y-2 text-xs">
               <li>
                 <a href="#home" className="hover:text-cyan-400 transition-colors">Home</a>
+              </li>
+              <li>
+                <a
+                  href="/december-special"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    window.history.pushState({}, '', '/december-special');
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                    document.getElementById('december-special')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="hover:text-amber-300 text-amber-200/90 transition-colors font-semibold"
+                >
+                  December Special 2026
+                </a>
               </li>
               <li>
                 <a href="#about" className="hover:text-cyan-400 transition-colors">About Us</a>
@@ -253,18 +259,51 @@ export default function Footer({
         </div>
 
         {/* Bottom Bar */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
           <p>© 2026 SkillAI Tech Institute Nankana. All Rights Reserved.</p>
 
-          <div className="flex items-center gap-6">
-            <span className="hover:text-slate-400 cursor-pointer">Privacy Policy</span>
-            <span className="hover:text-slate-400 cursor-pointer">Terms & Conditions</span>
-            
+          <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
+            <a
+              href="/privacy-policy"
+              onClick={(e) => {
+                if (onNavigatePath) {
+                  e.preventDefault();
+                  onNavigatePath('/privacy-policy');
+                }
+              }}
+              className="hover:text-cyan-300 transition-colors"
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="/terms-and-conditions"
+              onClick={(e) => {
+                if (onNavigatePath) {
+                  e.preventDefault();
+                  onNavigatePath('/terms-and-conditions');
+                }
+              }}
+              className="hover:text-cyan-300 transition-colors"
+            >
+              Terms &amp; Conditions
+            </a>
+            {onOpenCookieSettings && (
+              <button
+                type="button"
+                onClick={onOpenCookieSettings}
+                className="inline-flex items-center gap-1 hover:text-cyan-300 transition-colors cursor-pointer"
+              >
+                <Cookie className="w-3.5 h-3.5 text-amber-300" />
+                <span>Cookie Settings</span>
+              </button>
+            )}
+
             {/* Back to top button */}
             <button
+              type="button"
               onClick={scrollToTop}
               aria-label="Scroll to top"
-              className="w-8 h-8 rounded-full bg-cyan-950/60 border border-cyan-500/40 flex items-center justify-center text-cyan-400 hover:text-white hover:bg-cyan-500/30 transition-all ml-2"
+              className="w-8 h-8 rounded-full bg-cyan-950/60 border border-cyan-500/40 flex items-center justify-center text-cyan-400 hover:text-white hover:bg-cyan-500/30 transition-all cursor-pointer"
             >
               <ArrowUp className="w-4 h-4" />
             </button>

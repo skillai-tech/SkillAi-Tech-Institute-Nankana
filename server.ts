@@ -6,6 +6,15 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import nodemailer from 'nodemailer';
+import {
+  AEO_FAQS,
+  isKnownSeoPath,
+  matchSeoRoute,
+  buildStructuredDataGraph,
+  buildRobotsTxt,
+  buildSitemapXml,
+  buildLlmsTxt
+} from './src/data/seoConfig.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -458,8 +467,83 @@ function extractErrorDetails(err: unknown): { status: number; message: string } 
   };
 }
 
+const ipRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function getClientIp(req: Request): string {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return forwarded || req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function checkIpRateLimit(
+  req: Request,
+  bucket: string,
+  maxRequests: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const key = `${bucket}:${getClientIp(req)}`;
+  const existing = ipRateBuckets.get(key);
+
+  if (!existing || now >= existing.resetAt) {
+    ipRateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    if (ipRateBuckets.size > 5000) {
+      for (const [k, v] of ipRateBuckets.entries()) {
+        if (now >= v.resetAt) ipRateBuckets.delete(k);
+      }
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  if (existing.count >= maxRequests) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000))
+    };
+  }
+
+  existing.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+const analyticsCounters = {
+  totalEvents: 0,
+  pageViews: 0,
+  decemberSpecialViews: 0,
+  courseViews: 0,
+  admissionStarts: 0,
+  admissionSubmits: 0,
+  recentEvents: [] as Array<{ event: string; path: string; timestamp: number }>
+};
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+
+  // Force HTTPS in production behind reverse proxy + baseline security headers
+  app.use((req, res, next) => {
+    const rawProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+    const safeHost = host.replace(/[^a-zA-Z0-9.:-]/g, '');
+    const isLocalHost =
+      !safeHost ||
+      safeHost.startsWith('localhost') ||
+      safeHost.startsWith('127.0.0.1') ||
+      safeHost.startsWith('0.0.0.0');
+
+    if (IS_PRODUCTION && rawProto === 'http' && !isLocalHost) {
+      res.redirect(301, `https://${safeHost}${req.originalUrl}`);
+      return;
+    }
+
+    if (rawProto === 'https' || req.secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
   app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/assistant/status', (_req: Request, res: Response) => {
@@ -493,6 +577,14 @@ async function startServer() {
   });
 
   app.post('/api/assistant/chat', async (req: Request, res: Response) => {
+    const rate = checkIpRateLimit(req, 'assistant_chat', 35, 5 * 60 * 1000);
+    if (!rate.allowed) {
+      res.status(429).json({
+        error: `Too many chat requests. Please wait ${rate.retryAfterSec} seconds before asking again.`
+      });
+      return;
+    }
+
     try {
       const body = req.body as {
         message?: unknown;
@@ -683,6 +775,16 @@ ${message}`;
 
   app.post('/api/admissions/notify', async (req: Request, res: Response) => {
     try {
+      const rate = checkIpRateLimit(req, 'admission_notify', 15, 15 * 60 * 1000);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: `Too many notification requests. Please wait ${rate.retryAfterSec}s before retrying.`
+        });
+        return;
+      }
+
       const body = req.body as Record<string, unknown>;
       const eventType = body?.eventType === 'approved' ? 'approved' : 'submitted';
 
@@ -997,8 +1099,75 @@ ${message}`;
     }
   });
 
-  app.post('/api/admissions/submit', async (req: Request, res: Response) => {
+  app.post('/api/analytics/event', (req: Request, res: Response) => {
+    const rate = checkIpRateLimit(req, 'analytics', 60, 60 * 1000);
+    if (!rate.allowed) {
+      res.status(429).json({ ok: false });
+      return;
+    }
+
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const event = sanitizeText(body.event, 64).replace(/[^a-zA-Z0-9_:-]/g, '');
+    const eventPath = sanitizeText(body.path, 160) || '/';
+    if (!event) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+
+    analyticsCounters.totalEvents += 1;
+    if (event === 'page_view') analyticsCounters.pageViews += 1;
+    if (event === 'page_view' && eventPath.includes('december-special')) {
+      analyticsCounters.decemberSpecialViews += 1;
+    }
+    if (event === 'course_viewed') analyticsCounters.courseViews += 1;
+    if (event === 'admission_started') analyticsCounters.admissionStarts += 1;
+    if (event === 'admission_submitted') analyticsCounters.admissionSubmits += 1;
+
+    analyticsCounters.recentEvents.unshift({ event, path: eventPath, timestamp: Date.now() });
+    if (analyticsCounters.recentEvents.length > 50) {
+      analyticsCounters.recentEvents.length = 50;
+    }
+
+    res.json({ ok: true });
+  });
+
+  app.get('/api/analytics/summary', (_req: Request, res: Response) => {
+    res.json({ ok: true, ...analyticsCounters });
+  });
+
+  app.post('/api/admissions/submit', async (req: Request, res: Response) => {
+    const rate = checkIpRateLimit(req, 'admission_submit', 8, 15 * 60 * 1000);
+    if (!rate.allowed) {
+      res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: `Too many admission attempts. Please wait ${rate.retryAfterSec} seconds and try again.`
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+
+    // Anti-spam: honeypot + automated sub-1s submit detection
+    const honeypot = sanitizeText(body.companyWebsite ?? body.hpField, 100);
+    if (honeypot) {
+      res.status(400).json({
+        ok: false,
+        code: 'SPAM_DETECTED',
+        error: 'Automated spam submission rejected.'
+      });
+      return;
+    }
+
+    const formOpenedAt = Number(body.formOpenedAt);
+    if (Number.isFinite(formOpenedAt) && formOpenedAt > 0 && Date.now() - formOpenedAt < 1000) {
+      res.status(400).json({
+        ok: false,
+        code: 'SPAM_TOO_FAST',
+        error: 'Submission was too fast. Please review your details and submit again.'
+      });
+      return;
+    }
 
     const fullName = sanitizeText(body.fullName, 120);
     const fatherName = sanitizeText(body.fatherName, 120);
@@ -1355,19 +1524,163 @@ ${message}`;
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
+  function resolvePublicOrigin(req: Request): string {
+    const rawForwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    const proto = rawForwardedProto === 'https' || rawForwardedProto === 'http' ? rawForwardedProto : req.protocol || 'http';
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+    const safeHost = rawHost.replace(/[^a-zA-Z0-9.:-]/g, '');
+
+    if (safeHost && !safeHost.startsWith('localhost') && !safeHost.startsWith('127.0.0.1') && !safeHost.startsWith('0.0.0.0')) {
+      return `${proto}://${safeHost}`;
+    }
+
+    const envAppUrl = sanitizeText(process.env.APP_URL, 300);
+    if (envAppUrl && /^https?:\/\//i.test(envAppUrl) && !envAppUrl.includes('MY_APP_URL')) {
+      return envAppUrl.replace(/\/+$/, '');
+    }
+
+    return safeHost ? `${proto}://${safeHost}` : `http://localhost:${PORT}`;
+  }
+
+  function injectRouteSeoHtml(rawHtml: string, origin: string, pathname: string): { html: string; statusCode: number } {
+    const cleanOrigin = origin.replace(/\/+$/, '');
+    const knownPath = isKnownSeoPath(pathname);
+    const route = matchSeoRoute(pathname);
+    const canonicalUrl = route.path === '/' ? `${cleanOrigin}/` : `${cleanOrigin}${route.path}`;
+    const safeTitle = escapeHtml(route.title);
+    const safeDesc = escapeHtml(route.description);
+    const safeKeywords = escapeHtml(route.keywords);
+    const safeRobots = escapeHtml(
+      route.robots || 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
+    );
+    const safeCanonical = escapeHtml(canonicalUrl);
+    const safeSocialImg = escapeHtml(`${cleanOrigin}/og-preview.jpg`);
+
+    const graphJson = JSON.stringify(buildStructuredDataGraph(cleanOrigin, route.path)).replace(/<\/script/gi, '<\\/script');
+
+    const dynamicHead = [
+      `<link rel="canonical" href="${safeCanonical}" />`,
+      `<meta property="og:url" content="${safeCanonical}" />`,
+      `<script id="skillai-structured-data-graph" type="application/ld+json">${graphJson}</script>`
+    ].join('\n    ');
+
+    const noscriptHtml = `<noscript>
+      <main style="max-width:960px;margin:0 auto;padding:24px;font-family:sans-serif;color:#e2e8f0;">
+        <h1>${safeTitle}</h1>
+        <p>${safeDesc}</p>
+        <section>
+          <h2>Featured Batch: December Special 2026 — AI Automation &amp; Agentic AI Engineering</h2>
+          <p>30-Day Intensive Program (20 Classes, 4 Weeks, 5 Days/Week, 2 Hours Daily, 80% Practical). Fee: Rs. 10,000 PKR. Admission Deadline: 20 December 2026. Limited 15-20 Seats. Online + Physical (Nankana Sahib).</p>
+          <p>Technologies: n8n, OpenAI, Claude, Gemini, APIs, Webhooks, Supabase, RAG, ElevenLabs, Vapi, WhatsApp Cloud API.</p>
+          <p>Direct Course Link: <a href="${safeCanonical}">${safeCanonical}</a> | <a href="${escapeHtml(cleanOrigin + '/december-special')}">December Special 2026 Page</a></p>
+        </section>
+        <section>
+          <h2>All AI, n8n &amp; Tech Courses</h2>
+          <ul>
+            <li><a href="${escapeHtml(cleanOrigin + '/december-special')}">AI Automation &amp; Agentic AI Engineering (December Special 2026) — Rs. 10,000</a></li>
+            <li><a href="${escapeHtml(cleanOrigin + '/courses/agentic-ai-automation')}">Agentic AI &amp; Automation (n8n, LangGraph, CrewAI, MCP, RAG) — PKR 15,000/month</a></li>
+            <li><a href="${escapeHtml(cleanOrigin + '/courses/ai-chatbot-voice-agent')}">AI Chatbot &amp; Voice Agent (Voiceflow, ElevenLabs, Bland AI) — PKR 10,000/month</a></li>
+            <li><a href="${escapeHtml(cleanOrigin + '/courses/python-programming')}">Python Programming — PKR 9,000/month</a></li>
+            <li><a href="${escapeHtml(cleanOrigin + '/courses/full-stack-web-development')}">Full Stack Web Development (MERN) — PKR 5,000/month</a></li>
+            <li><a href="${escapeHtml(cleanOrigin + '/courses/ai-for-everyone')}">AI for Everyone &amp; Office Productivity — PKR 5,000/month</a></li>
+            <li><a href="${escapeHtml(cleanOrigin + '/privacy-policy')}">Privacy Policy</a> | <a href="${escapeHtml(cleanOrigin + '/terms-and-conditions')}">Terms &amp; Conditions</a></li>
+          </ul>
+        </section>
+        <section>
+          <h2>Frequently Asked Questions</h2>
+          ${AEO_FAQS.map((f) => `<article><h3>${escapeHtml(f.question)}</h3><p>${escapeHtml(f.answer)}</p></article>`).join('')}
+        </section>
+      </main>
+    </noscript>`;
+
+    const html = rawHtml
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+      .replace(/<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i, `<meta name="description" content="${safeDesc}" />`)
+      .replace(/<meta\s+name="keywords"\s+content="[^"]*"\s*\/?>/i, `<meta name="keywords" content="${safeKeywords}" />`)
+      .replace(/<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i, `<meta name="robots" content="${safeRobots}" />`)
+      .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${safeTitle}" />`)
+      .replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${safeDesc}" />`)
+      .replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:image" content="${safeSocialImg}" />`)
+      .replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${safeTitle}" />`)
+      .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${safeDesc}" />`)
+      .replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${safeSocialImg}" />`)
+      .replace('<!-- SKILLAI_DYNAMIC_HEAD -->', dynamicHead)
+      .replace('<!-- SKILLAI_NOSCRIPT_SEO -->', noscriptHtml);
+
+    return { html, statusCode: knownPath ? 200 : 404 };
+  }
+
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    res.type('text/plain; charset=utf-8').send(buildRobotsTxt(resolvePublicOrigin(req)));
+  });
+
+  app.get('/sitemap.xml', (req: Request, res: Response) => {
+    res.type('application/xml; charset=utf-8').send(buildSitemapXml(resolvePublicOrigin(req)));
+  });
+
+  app.get('/llms.txt', (req: Request, res: Response) => {
+    res.type('text/plain; charset=utf-8').send(buildLlmsTxt(resolvePublicOrigin(req), false));
+  });
+
+  app.get('/llms-full.txt', (req: Request, res: Response) => {
+    res.type('text/plain; charset=utf-8').send(buildLlmsTxt(resolvePublicOrigin(req), true));
+  });
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa'
     });
+
+    app.get('*', async (req: Request, res: Response, next) => {
+      const reqPath = req.path || '/';
+      const acceptHeader = String(req.headers.accept || '');
+      const isHtmlRoute =
+        !reqPath.startsWith('/api/') &&
+        !reqPath.startsWith('/@') &&
+        !reqPath.startsWith('/src/') &&
+        !reqPath.startsWith('/node_modules/') &&
+        !path.extname(reqPath) &&
+        (acceptHeader.includes('text/html') || acceptHeader === '*/*' || acceptHeader === '');
+
+      if (!isHtmlRoute) {
+        next();
+        return;
+      }
+
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const { html, statusCode } = injectRouteSeoHtml(transformed, resolvePublicOrigin(req), reqPath);
+        res.status(statusCode).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req: Request, res: Response) => {
-        res.sendFile(path.join(distDir, 'index.html'));
+      app.use(
+        express.static(distDir, {
+          index: false,
+          maxAge: '7d',
+          setHeaders: (res, filePath) => {
+            if (filePath.includes(`${path.sep}assets${path.sep}`) && !filePath.includes('aistudio')) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            }
+          }
+        })
+      );
+      app.get('*', (req: Request, res: Response) => {
+        const distIndex = path.join(distDir, 'index.html');
+        const template = fs.readFileSync(distIndex, 'utf-8');
+        const { html, statusCode } = injectRouteSeoHtml(template, resolvePublicOrigin(req), req.path || '/');
+        res.status(statusCode).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       });
     }
   }

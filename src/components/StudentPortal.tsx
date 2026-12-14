@@ -642,7 +642,7 @@ export default function StudentPortal({
                 <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-xl bg-[#08152b] border border-slate-700 text-xs">
                   <span className="w-2 h-2 rounded-full bg-emerald-400" />
                   <span className="text-cyan-300 font-semibold">{currentStudent.name}</span>
-                  <span className="text-slate-500 font-mono text-[11px]">({currentStudent.studentId})</span>
+                  <span className="text-slate-400 font-mono text-[11px]">({currentStudent.studentId})</span>
                 </div>
 
                 {/* Notifications Trigger */}
@@ -2092,7 +2092,7 @@ export default function StudentPortal({
                     </div>
                   ) : (
                     <div className="p-8 rounded-3xl bg-[#061426] border border-slate-800 text-center space-y-3">
-                      <Award className="w-12 h-12 text-slate-500 mx-auto" />
+                      <Award className="w-12 h-12 text-slate-400 mx-auto" />
                       <h4 className="text-base font-bold text-white">Course in Progress</h4>
                       <p className="text-xs text-slate-400 max-w-md mx-auto">
                         Your official certificate for "{currentStudent.enrolledCourse}" will be automatically issued upon completing all course modules and project capstones.

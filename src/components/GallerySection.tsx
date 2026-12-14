@@ -47,7 +47,9 @@ export default function GallerySection() {
                 <div className="relative rounded-xl overflow-hidden aspect-[4/3] bg-[#020712] mb-3">
                   <img
                     src={!failedImages[item.id] && item.imageUrl ? item.imageUrl : labClassImage}
-                    alt={item.title}
+                    alt={`${item.title} — ${item.category} at SkillAI Tech Institute`}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setFailedImages((prev) => ({ ...prev, [item.id]: true }))}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"

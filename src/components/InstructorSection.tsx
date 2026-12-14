@@ -51,7 +51,9 @@ export default function InstructorSection() {
                 <div className="relative w-48 h-48 sm:w-56 sm:h-56 rounded-2xl overflow-hidden border-2 border-cyan-400/40 p-1.5 bg-[#020713] shadow-[0_0_30px_rgba(6,182,212,0.3)] group">
                   <img
                     src={!imgError && founder.imageUrl ? founder.imageUrl : founderImage}
-                    alt={`${founder.name} - ${founder.badgeLabel}`}
+                    alt={`${founder.name} - ${founder.badgeLabel} at SkillAI Tech Institute`}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setImgError(true)}
                     className="w-full h-full object-cover object-top rounded-xl group-hover:scale-105 transition-transform duration-500"

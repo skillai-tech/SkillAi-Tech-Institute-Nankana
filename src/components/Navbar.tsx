@@ -61,7 +61,18 @@ export default function Navbar({
           {/* Desktop Navigation Links */}
           <nav className="hidden xl:flex items-center gap-5 text-sm font-medium text-slate-300">
             <a href="#home" className="hover:text-cyan-400 transition-colors">Home</a>
-            <a href="#december-special" className="hover:text-amber-300 text-amber-200 transition-colors whitespace-nowrap">Dec Special</a>
+            <a
+              href="/december-special"
+              onClick={(e) => {
+                e.preventDefault();
+                window.history.pushState({}, '', '/december-special');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+                document.getElementById('december-special')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="hover:text-amber-300 text-amber-200 transition-colors whitespace-nowrap"
+            >
+              Dec Special
+            </a>
             <a href="#about" className="hover:text-cyan-400 transition-colors">About</a>
 
             {/* Courses Dropdown */}
@@ -185,8 +196,14 @@ export default function Navbar({
               Home
             </a>
             <a
-              href="#december-special"
-              onClick={() => setMobileMenuOpen(false)}
+              href="/december-special"
+              onClick={(e) => {
+                e.preventDefault();
+                setMobileMenuOpen(false);
+                window.history.pushState({}, '', '/december-special');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+                document.getElementById('december-special')?.scrollIntoView({ behavior: 'smooth' });
+              }}
               className="px-3 py-2 text-sm font-semibold rounded-lg text-amber-300 hover:bg-amber-500/10"
             >
               December Special 2026

@@ -5,21 +5,33 @@ import { CertificateRecord } from '../types';
 
 export default function CertificateVerification() {
   const [certId, setCertId] = useState('');
+  const [validationError, setValidationError] = useState('');
   const [searched, setSearched] = useState(false);
   const [verifiedRecord, setVerifiedRecord] = useState<CertificateRecord | null>(null);
 
   const handleVerify = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!certId.trim()) return;
-
-    setSearched(true);
     const cleaned = certId.trim().toUpperCase();
+    if (!cleaned) {
+      setValidationError('Please enter your Certificate ID (e.g. SKILLAI-2026-00125).');
+      setSearched(false);
+      return;
+    }
+    if (!/^[A-Z0-9-]{6,40}$/.test(cleaned)) {
+      setValidationError('Invalid format. Use letters, numbers, and hyphens only (min 6 characters).');
+      setSearched(false);
+      return;
+    }
+
+    setValidationError('');
+    setSearched(true);
     const found = CERTIFICATES_DATABASE.find((c) => c.id.toUpperCase() === cleaned);
     setVerifiedRecord(found || null);
   };
 
   const handleSample = (sampleId: string) => {
     setCertId(sampleId);
+    setValidationError('');
     setSearched(true);
     const found = CERTIFICATES_DATABASE.find((c) => c.id.toUpperCase() === sampleId.toUpperCase());
     setVerifiedRecord(found || null);
@@ -44,25 +56,34 @@ export default function CertificateVerification() {
 
         {/* Verification Form */}
         <div className="max-w-xl mx-auto bg-[#07152b] border border-cyan-500/30 rounded-3xl p-6 shadow-2xl">
-          <form onSubmit={handleVerify} className="flex flex-col sm:flex-row gap-3">
+          <form onSubmit={handleVerify} noValidate className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
               <Search className="w-5 h-5 text-slate-400 absolute left-3.5 top-3.5" />
               <input
                 type="text"
                 value={certId}
-                onChange={(e) => setCertId(e.target.value)}
+                onChange={(e) => {
+                  setCertId(e.target.value);
+                  if (validationError) setValidationError('');
+                }}
+                aria-label="Certificate ID"
                 placeholder="e.g. SKILLAI-2026-00125"
-                className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none transition-colors uppercase font-mono"
+                className="w-full bg-[#030914] border border-slate-700 focus:border-cyan-400 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder-slate-400 focus:outline-none transition-colors uppercase font-mono"
               />
             </div>
             <button
               type="submit"
-              className="px-6 py-3 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-slate-950 font-bold text-sm rounded-xl shadow-lg transition-all flex items-center justify-center gap-2"
+              className="px-6 py-3 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-slate-950 font-bold text-sm rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Verify Now</span>
               <ShieldCheck className="w-4 h-4" />
             </button>
           </form>
+          {validationError && (
+            <p role="alert" className="mt-2.5 text-left text-xs text-rose-400 font-medium">
+              {validationError}
+            </p>
+          )}
 
           {/* Quick Sample Links */}
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-400">

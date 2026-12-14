@@ -24,6 +24,7 @@ import { COURSES, INSTITUTE_INFO } from '../data/instituteData';
 import { portalStore } from '../services/portalStore';
 import { adminStore } from '../services/adminStore';
 import { validatePasswordStrength, sanitizeReceiptUrl, sanitizeExternalUrl } from '../services/securityService';
+import { trackAnalyticsEvent } from '../services/analyticsService';
 import { Course, FeePaymentProof, PortalStudent } from '../types';
 
 interface AdmissionModalProps {
@@ -182,12 +183,17 @@ export default function AdmissionModal({
   });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const formOpenedAtRef = useRef<number>(Date.now());
+  const [companyWebsite, setCompanyWebsite] = useState('');
 
   const selectedCourseObj =
     availableCourses.find((c) => c.title === formData.course) || availableCourses[0] || COURSES[0];
 
   useEffect(() => {
     if (!isOpen) return;
+    formOpenedAtRef.current = Date.now();
+    setCompanyWebsite('');
+    trackAnalyticsEvent('admission_started', { course: preSelectedCourse || formData.course });
     const live = adminStore.getCourses();
     const list = live.length > 0 ? live : COURSES;
     setAvailableCourses(list);
@@ -222,17 +228,26 @@ export default function AdmissionModal({
     e.preventDefault();
     setPasswordError('');
 
+    if (companyWebsite.trim().length > 0) {
+      setPasswordError('Automated spam submission blocked.');
+      return;
+    }
+
     const phoneDigits = formData.whatsappNumber.replace(/\D/g, '');
     if (formData.fullName.trim().length < 2 || formData.fatherName.trim().length < 2) {
       setPasswordError('Please enter valid full name and father name.');
       return;
     }
-    if (phoneDigits.length < 7) {
-      setPasswordError('Please enter a valid WhatsApp / mobile number.');
+    if (phoneDigits.length < 10 || phoneDigits.length > 15) {
+      setPasswordError('Please enter a valid 10–15 digit WhatsApp / mobile number (e.g. 0301-1234567).');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(formData.email.trim())) {
       setPasswordError('Please enter a valid email address.');
+      return;
+    }
+    if (formData.city.trim().length < 2) {
+      setPasswordError('Please enter your city name.');
       return;
     }
 
@@ -300,12 +315,12 @@ export default function AdmissionModal({
     setPaymentError('');
 
     const paidAmountNum = Math.round(Number(paymentData.paidAmount) || 0);
-    if (!Number.isFinite(paidAmountNum) || paidAmountNum <= 0) {
-      setPaymentError('Please enter a valid Paid Amount in PKR.');
+    if (!Number.isFinite(paidAmountNum) || paidAmountNum <= 0 || paidAmountNum > 500000) {
+      setPaymentError('Please enter a valid Paid Amount in PKR (greater than 0).');
       return;
     }
-    if (paymentData.transactionId.trim().length < 3) {
-      setPaymentError('Please enter a valid Payment / Transaction ID (TID) (minimum 3 characters).');
+    if (!/^[a-zA-Z0-9._-]{3,80}$/.test(paymentData.transactionId.trim())) {
+      setPaymentError('Please enter a valid alphanumeric Payment / Transaction ID (TID) (minimum 3 characters).');
       return;
     }
     if (!paymentData.slipImageDataUrl) {
@@ -376,6 +391,8 @@ export default function AdmissionModal({
           referralSource: formData.referralSource,
           totalFee: totalCourseFee,
           clientMaxStudentNumber: portalStore.getMaxStuNumber(),
+          companyWebsite,
+          formOpenedAt: formOpenedAtRef.current,
           paymentProof: proofPayload
         })
       });
@@ -388,6 +405,12 @@ export default function AdmissionModal({
         setLoading(false);
         return;
       }
+
+      trackAnalyticsEvent('admission_submitted', {
+        course: formData.course,
+        method: paymentData.method,
+        paidAmount: paidAmountNum
+      });
 
       const generatedStudentId: string = json.studentId;
       const driveReceiptUrl = sanitizeExternalUrl(json.driveReceiptUrl, '');
@@ -539,8 +562,8 @@ export default function AdmissionModal({
               <span>Student Details</span>
             </div>
             <div className="h-px flex-1 bg-slate-800" />
-            <div className={`flex items-center gap-1.5 font-semibold ${step === 'payment' ? 'text-amber-300' : 'text-slate-500'}`}>
-              <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${step === 'payment' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'}`}>
+            <div className={`flex items-center gap-1.5 font-semibold ${step === 'payment' ? 'text-amber-300' : 'text-slate-400'}`}>
+              <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${step === 'payment' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>
                 2
               </span>
               <span>Fee Payment &amp; Slip Proof</span>
@@ -564,6 +587,20 @@ export default function AdmissionModal({
             </div>
 
             <form onSubmit={handleDetailsNext} className="mt-5 space-y-4">
+              {/* Honeypot Anti-Spam Field */}
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor="skillai-hp-website">Company Website</label>
+                <input
+                  id="skillai-hp-website"
+                  type="text"
+                  name="companyWebsite"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={companyWebsite}
+                  onChange={(e) => setCompanyWebsite(e.target.value)}
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">

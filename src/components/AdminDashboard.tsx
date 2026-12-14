@@ -2113,7 +2113,7 @@ export default function AdminDashboard({
                   if (filteredBlogs.length === 0) {
                     return (
                       <div className="p-10 rounded-2xl bg-[#061226] border border-slate-800 text-center space-y-3">
-                        <FileText className="w-10 h-10 text-slate-600 mx-auto" />
+                        <FileText className="w-10 h-10 text-slate-400 mx-auto" />
                         <p className="text-sm font-semibold text-white">No blog articles found</p>
                         <p className="text-xs text-slate-400">
                           {blogs.length === 0
@@ -2161,7 +2161,7 @@ export default function AdminDashboard({
 
                             <h3 className="text-base font-bold text-white leading-snug">{post.title}</h3>
                             <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">{post.summary}</p>
-                            <p className="text-[11px] text-slate-500 font-mono">
+                            <p className="text-[11px] text-slate-400 font-mono">
                               {post.content.length} {post.content.length === 1 ? 'paragraph' : 'paragraphs'}
                               {post.imageUrl ? ' · Cover Image Attached' : ''}
                             </p>

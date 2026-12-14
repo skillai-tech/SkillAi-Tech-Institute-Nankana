@@ -268,7 +268,7 @@ export default function ServicesSection() {
                           </div>
                         </div>
 
-                        <span className="text-xs font-mono text-slate-500 tabular-nums shrink-0 pt-1">
+                        <span className="text-xs font-mono text-slate-400 tabular-nums shrink-0 pt-1">
                           {editorialNumber}
                         </span>
                       </div>
@@ -301,7 +301,7 @@ export default function ServicesSection() {
                     {/* Card Footer */}
                     <div className="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-between gap-3 text-xs">
                       <span className="inline-flex items-center gap-1.5 text-slate-400 font-mono tabular-nums">
-                        <Clock className="w-3.5 h-3.5 text-slate-500" />
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
                         <span>{service.turnaround}</span>
                       </span>
 

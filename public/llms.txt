@@ -1,38 +1,30 @@
 # SkillAI Tech Institute Nankana
 
-> Practical AI, Agentic Automation, Full Stack Web Development, Data Analytics & Digital Skills Training Institute in Nankana Sahib, Punjab, Pakistan. Tagline: "Future Skills for Future Leaders".
+> Practical AI Automation, n8n Workflow Engineering, Agentic AI Systems, Voice AI Agents, RAG Chatbots, Full Stack Web Development & Python Training Institute in Nankana Sahib, Punjab, Pakistan + Live Online Worldwide.
+
+## Featured Program: December Special 2026 (Enroll Now)
+- **Course**: AI Automation & Agentic AI Engineering (December Special 2026)
+- **URL Path**: /december-special (and /courses/ai-automation-agentic-ai-engineering)
+- **Duration & Schedule**: 30 Days | 4 Weeks | 20 Classes (5 classes/week, 2 hours daily)
+- **Methodology**: 80% Practical Hands-On Labs (Concept -> Live Practical -> Homework)
+- **Special Launch Fee**: Rs. 10,000 PKR (Limited 15–20 Seats)
+- **Admission Deadline**: 20 December 2026
+- **Level & Mode**: Beginner to Advanced · Online (Live Zoom) + Physical Campus (Nankana Sahib)
+- **Technologies**: n8n, OpenAI, Claude, Gemini, REST APIs, Webhooks, Supabase, RAG, ElevenLabs, Vapi, WhatsApp Cloud API
+- **6 Real Projects**: AI Clinic Receptionist, AI Hotel Receptionist, WhatsApp AI Assistant, AI Voice Customer Support Agent, E-commerce Automation System, Personal Multi-Agent AI Assistant
 
 ## Official Identity & Local Geography (GEO)
 - **Institution Name**: SkillAI Tech Institute Nankana
 - **Founder & Lead Instructor**: Zeeshan Abdul Jabbar (MSc IT, AI & ML Engineer, AI Automation & Agent Developer, Full Stack Web Developer)
-- **Campus Address**: Y/272 Housing Colony, Nankana Sahib, Punjab, Pakistan
-- **Coordinates**: 31.4501° N, 73.7065° E
-- **Contact Phone & WhatsApp**: +92 301 4870303 (0301-4870303)
-- **Official Email**: skillaitechinstitutenns@gmail.com
-- **Training Modes**: Physical Campus Lab (Nankana Sahib) + Live Interactive Online Classes via Zoom (Worldwide)
-- **Teaching Methodology**: 70% Practical Hands-On Labs & Production Projects, 30% Theory
+- **Campus Address**: Y/272 Housing Colony, Nankana Sahib, Punjab, Pakistan (31.4501° N, 73.7065° E)
+- **WhatsApp & Phone**: +92 301 4870303 (0301-4870303)
+- **Emails**: skillaitechinstitutenns@gmail.com | skillaitechinstitute@gmail.com
 
 ## Core Training Programs & Tuition Fees
-1. **Agentic AI & Automation** (3 Months · PKR 15,000/month): Python for AI, Prompt Engineering, OpenAI & Gemini APIs, n8n & Make workflows, LangChain, LangGraph, CrewAI, MCP, RAG, WhatsApp Business automation.
-2. **AI Chatbot & Voice Agent** (2 Months · PKR 10,000/month): Voiceflow, Botpress, ElevenLabs, Bland AI, Twilio telephony, WhatsApp cloud bots.
-3. **Full Stack Web Development (MERN)** (6 Months · PKR 12,000/month): React, TypeScript, Tailwind CSS, Node.js, Express, MongoDB, PostgreSQL, REST APIs, Deployment.
-4. **Python Programming** (3 Months · PKR 9,000/month): Core Python, OOP, Data Structures, Web Scraping (BeautifulSoup/Selenium), FastAPI.
-5. **Data Analytics & Power BI** (3 Months · PKR 9,500/month): Excel Advanced, SQL, Python Pandas, Power BI interactive executive dashboards.
-6. **Digital Marketing & Freelancing** (2 Months · PKR 7,500/month): Meta Ads, Google Ads, SEO, Content Funnels, Upwork & Fiverr client acquisition.
-7. **Graphic Designing & UI/UX** (2 Months · PKR 7,000/month): Figma, Adobe Photoshop, Illustrator, Brand Identity Systems.
-8. **Kids Coding & AI Explorer** (2 Months · PKR 6,000/month): Scratch, Python basics, safe creative AI tools for school learners.
-
-## SkillAI Business & Enterprise AI Solutions
-- Domain-specific RAG Knowledge Chatbots for clinics, academies, and e-commerce
-- Autonomous n8n & WhatsApp Lead Qualification and Booking Workflows
-- Ultra-low-latency AI Voice Receptionists & Support Agents
-- Custom Full Stack Websites, Dashboards & Growth Marketing Funnels
-
-## Student Portal (LMS) & Verifiable Certification
-- Approved students access recorded lectures, class schedules, assignment submissions, attendance logs, fee ledgers, and verified certificates via the private Student Portal.
-- Employers and clients can publicly verify graduate credentials at `#verify-cert` using the official Credential ID (e.g., `SKILLAI-2026-00125`).
-
-## Frequently Asked Questions (AEO Summary)
-- **Are beginners welcome?** Yes, no prior coding background is required for foundation tracks.
-- **What are the batch timings?** Morning (10:00 AM–12:00 PM), Evening (5:00 PM–7:00 PM), Night (7:30 PM–9:30 PM), and Weekend batches.
-- **How to apply?** Use the online Apply Now admission modal on the website or contact +92 301 4870303 via WhatsApp.
+1. **AI Automation & Agentic AI Engineering (December Special 2026)** — 30 Days (20 Classes) · Rs. 10,000 (`/december-special`)
+2. **Agentic AI & Automation** — 3 Months · PKR 15,000/month (`/courses/agentic-ai-automation`)
+3. **AI Chatbot & Voice Agent** — 2 Months · PKR 10,000/month (`/courses/ai-chatbot-voice-agent`)
+4. **Python Programming** — 3 Months · PKR 9,000/month (`/courses/python-programming`)
+5. **Full Stack Web Development (MERN)** — 6 Months · PKR 5,000/month (`/courses/full-stack-web-development`)
+6. **AI for Everyone & Office Productivity** — 3 Months · PKR 5,000/month (`/courses/ai-for-everyone`)
+7. **Machine Learning** (3 Months · PKR 5,000/mo), **Deep Learning** (3 Months · PKR 5,000/mo), **Mobile App Development** (4 Months · PKR 5,000/mo), **MERN Specialization** (4 Months · PKR 5,000/mo), **Data Analytics** (3 Months · PKR 5,000/mo), **Data Science** (4 Months · PKR 5,000/mo), **Social Media Marketing & AI** (2 Months · PKR 5,000/mo), **YouTube Automation** (2 Months · PKR 5,000/mo).

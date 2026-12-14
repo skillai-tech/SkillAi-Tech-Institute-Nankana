@@ -103,6 +103,8 @@ export default function Hero({ onOpenApplyModal, onExploreCourses }: HeroProps) 
                   <img
                     src={!imgError && hero.heroImageUrl ? hero.heroImageUrl : heroFounderImage}
                     alt="Sir Zeeshan Abdul Jabbar - Founder & Lead Instructor at SkillAI Tech Institute"
+                    fetchPriority="high"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setImgError(true)}
                     className="w-full h-full object-cover object-top scale-[1.01] hover:scale-105 transition-transform duration-700"
@@ -113,7 +115,7 @@ export default function Hero({ onOpenApplyModal, onExploreCourses }: HeroProps) 
 
                   {/* Official Institute Emblem Badge top left */}
                   <div className="absolute top-4 left-4 bg-[#030914]/90 border border-cyan-400/50 backdrop-blur-md p-1.5 rounded-2xl shadow-[0_0_25px_rgba(6,182,212,0.4)] flex items-center gap-2">
-                    <img src="/logo.png" alt="SkillAI Official Logo" className="w-8 h-8 object-contain rounded-xl" />
+                    <img src="/logo.png" alt="SkillAI Tech Institute Official Emblem" decoding="async" className="w-8 h-8 object-contain rounded-xl" />
                     <span className="text-[11px] font-mono font-bold tracking-wider text-cyan-200 pr-1.5 hidden sm:inline">SKILLAI</span>
                   </div>
 

@@ -70,7 +70,9 @@ export default function BlogAdmissionBanner({ onOpenApplyModal }: BlogAdmissionB
                           <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-[#020713] border border-cyan-500/25 mb-3 group-hover:border-cyan-400 transition-colors">
                             <img
                               src={post.imageUrl}
-                              alt={post.title}
+                              alt={`${post.title} — ${post.category} article cover at SkillAI`}
+                              loading="lazy"
+                              decoding="async"
                               referrerPolicy="no-referrer"
                               onError={() =>
                                 setFailedBlogImages((prev) => ({ ...prev, [post.id]: true }))
@@ -125,7 +127,9 @@ export default function BlogAdmissionBanner({ onOpenApplyModal }: BlogAdmissionB
                 <div className="relative w-full aspect-video max-h-48 rounded-2xl overflow-hidden border border-amber-400/20">
                   <img
                     src={!bannerImgErr && banner.imageUrl ? banner.imageUrl : gradCapImage}
-                    alt={banner.heading}
+                    alt={`${banner.heading} — SkillAI Tech Institute Admissions`}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setBannerImgErr(true)}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
@@ -186,7 +190,9 @@ export default function BlogAdmissionBanner({ onOpenApplyModal }: BlogAdmissionB
                 <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-cyan-500/25 bg-[#020713]">
                   <img
                     src={selectedPost.imageUrl}
-                    alt={selectedPost.title}
+                    alt={`${selectedPost.title} article illustration`}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() =>
                       setFailedBlogImages((prev) => ({ ...prev, [selectedPost.id]: true }))
